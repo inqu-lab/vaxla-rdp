@@ -1,6 +1,9 @@
+import configparser
+import io
 import os
 from pathlib import Path
 import runpy
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -23,6 +26,58 @@ class TestSession(unittest.TestCase):
                             "[Sessions]\nKillDisconnected=false\nPolicy=Default\n")
         self.rdp.write_text("[Globals]\nport=3389\ncertificate=\n[Xorg]\ncode=20\n")
         (self.root / "cert.pem").write_text("-----BEGIN CERTIFICATE-----\nYQ==\n-----END CERTIFICATE-----\n")
+
+    def test_xsession_launcher(self):
+        # Xsession.d/20x11-common_process-args rejects multiple arguments.
+        repo = Path(__file__).resolve().parent
+        ini = configparser.ConfigParser()
+        ini.read(repo / "vaxla-rdp.desktop")
+        entry = ini["Desktop Entry"]
+        self.assertEqual(entry["Exec"], "/usr/bin/vaxla-rdp-session")
+        self.assertEqual(entry["TryExec"], entry["Exec"])
+        launcher = repo / Path(entry["Exec"]).name
+        self.assertTrue(os.access(launcher, os.X_OK))
+        self.assertIn("exec /usr/bin/vaxla-rdp lokal", launcher.read_text().splitlines())
+        subprocess.run(["sh", "-n", launcher], check=True)
+
+    @unittest.skipUnless(Path("/etc/X11/Xsession.d/20x11-common_process-args").is_file(),
+                         "Requires Debian or Ubuntu Xsession")
+    def test_xsession_accepts_packaged_command(self):
+        repo = Path(__file__).resolve().parent
+        for name in ("build.sh", "README.md", "vaxla-rdp", "vaxla-rdp-session", "vaxla-rdp.desktop"):
+            (self.root / name).symlink_to(repo / name)
+        subprocess.run(["sh", "build.sh"], cwd=self.root, check=True, stdout=subprocess.PIPE)
+        package, = (self.root / "dist").glob("*.deb")
+        subprocess.run(["dpkg-deb", "-x", package, self.root], check=True)
+        ini = configparser.ConfigParser()
+        ini.read(self.root / "usr/share/xsessions/vaxla-rdp.desktop")
+        args = shlex.split(ini["Desktop Entry"]["Exec"])
+        args[0] = str(self.root / args[0].lstrip("/"))
+        script = """
+        message() { echo "$*" >&2; exit 1; }
+        STARTUP=
+        . /etc/X11/Xsession.d/20x11-common_process-args
+        test "$STARTUP" = "$1"
+        """
+        subprocess.run(["sh", "-c", script, "Xsession", *args], check=True)
+
+    def test_separate_desktops(self):
+        for pid, name in [(101, "xfce4-session"), (102, "other"), (103, "xfce4-session")]:
+            directory = self.root / str(pid)
+            directory.mkdir()
+            (directory / "comm").write_text(name + "\n")
+        with patch.dict(os.environ, {"DISPLAY": ":0"}, clear=True), patch("sys.stdout", new_callable=io.StringIO) as out:
+            app["session_report"](self.root)
+        self.assertIn("101, 103", out.getvalue())
+        self.assertIn("flera Xfce-sessioner", out.getvalue())
+        self.assertIn("Växla RDP", out.getvalue())
+
+    def test_xrdp_marker(self):
+        for marker in ["1", "3245"]:
+            with patch.dict(os.environ, {"DISPLAY": ":10.0", "XRDP_SESSION": marker}), patch("sys.stdout", new_callable=io.StringIO) as out:
+                app["session_report"](self.root)
+            self.assertIn("DISPLAY=:10.0  XRDP_SESSION=ja", out.getvalue())
+            self.assertNotIn("saknar xRDP-markör", out.getvalue())
 
     def test_existing_start(self):
         self.start.write_text("custom")

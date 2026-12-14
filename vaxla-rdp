@@ -80,6 +80,29 @@ def command(port, digest):
             "-auto-reconnect", "-clipboard"]
 
 
+def session_report(proc=Path("/proc")):
+    # Inspect only process names for the current UID. Never print a process
+    # command line or its environment, which can contain credentials.
+    pids = []
+    for path in proc.glob("[0-9]*/comm"):
+        try:
+            if path.stat().st_uid == os.getuid() and path.read_text().strip() == "xfce4-session":
+                pids.append(int(path.parent.name))
+        except (OSError, UnicodeError, ValueError):
+            continue
+    display = os.environ.get("DISPLAY", "")
+    xrdp = bool(os.environ.get("XRDP_SESSION"))
+    print(f"DISPLAY={display or 'saknas'}  XRDP_SESSION={'ja' if xrdp else 'saknas'}")
+    print("Xfce-processer (PID):", ", ".join(map(str, sorted(pids))) or "inga hittades")
+    if len(pids) > 1:
+        print("Varning: flera Xfce-sessioner körs för kontot. Kontrollera båda skrivborden.")
+    if display and not xrdp:
+        print("Terminalen saknar xRDP-markör. Om du sitter vid datorn, välj Växla RDP "
+              "i inloggningsmenyn och logga sedan in i xRDP med Xorg.")
+    if display and xrdp:
+        print("Jämför DISPLAY och Xfce-processen med värdena före övertagandet.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["aktivera", "kontroll", "lokal", "avaktivera"])
@@ -92,6 +115,8 @@ def main():
                 raise ValueError("Filen är inte skapad av Växla eller har ändrats. Lämnas orörd.")
             START.unlink()
             return 0
+        if action == "kontroll":
+            session_report()
         port, digest = settings()
         if action == "aktivera":
             activate()
@@ -100,7 +125,10 @@ def main():
         if action != "lokal":
             print(f"Xorg, port {port}. Startfil: {START}")
             print(f"Certifikat SHA-256: {digest.hex(':')}")
-            print("Kontrollera anslutningen från en annan dator före användning.")
+            if action == "aktivera":
+                print("Välj Växla RDP vid nästa lokala inloggning. Du ska sedan få "
+                      "en andra inloggningsruta från xRDP. Välj Xorg där.")
+            print("Kontrollera den fysiska skärmen vid övertagande före privat användning.")
             return 0
         args = command(port, digest)
         # Exiting FreeRDP ends only the local display manager session.

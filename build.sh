@@ -8,7 +8,7 @@ dir="$work/package"
 mkdir -p "$dir/DEBIAN" dist
 cat > "$dir/DEBIAN/control" <<'EOF'
 Package: vaxla-rdp
-Version: 1.0.0
+Version: 1.0.1
 Architecture: all
 Section: x11
 Priority: optional
@@ -17,6 +17,7 @@ Depends: python3 (>= 3.8), xrdp (>= 0.9.21), xorgxrdp (>= 0.9.19), freerdp3-x11 
 Description: Local fullscreen login to the same Xfce session as remote xRDP users
 EOF
 install -Dm755 vaxla-rdp "$dir/usr/bin/vaxla-rdp"
+install -Dm755 vaxla-rdp-session "$dir/usr/bin/vaxla-rdp-session"
 install -Dm644 vaxla-rdp.desktop "$dir/usr/share/xsessions/vaxla-rdp.desktop"
 install -Dm644 README.md "$dir/usr/share/doc/vaxla-rdp/README.md"
-dpkg-deb --root-owner-group --build "$dir" dist/vaxla-rdp_1.0.0_all.deb
+dpkg-deb --root-owner-group --build "$dir" dist/

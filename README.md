@@ -19,14 +19,14 @@ python3 test.py
 ./build.sh
 ```
 
-Byggskriptet skapar `dist/vaxla-rdp_1.0.0_all.deb` på din dator.
+Byggskriptet skapar `dist/vaxla-rdp_1.0.1_all.deb` på din dator.
 
 1. Spara arbetet. Stäng av automatisk och lösenordsfri lokal inloggning. Använd ett personligt konto med lösenord.
 2. Begränsa inkommande RDP till ett betrott nät eller VPN. När xRDP installeras kan Ubuntu automatiskt starta en nätverkstjänst som normalt lyssnar på TCP 3389. Exponera inte porten mot internet. Om xRDP redan används, behåll dina brandväggsregler.
 3. Kör följande kommandon i projektmappen `vaxla-rdp`. Endast installationen körs med sudo.
 
 ```sh
-sudo apt install --no-install-recommends ./dist/vaxla-rdp_1.0.0_all.deb
+sudo apt install --no-install-recommends ./dist/vaxla-rdp_1.0.1_all.deb
 vaxla-rdp aktivera
 ```
 
@@ -34,6 +34,19 @@ Ubuntu hämtar eventuella saknade beroenden. Om du redan har xRDP och xorgxrdp �
 
 4. Logga ut en gång från det gamla skrivbordet. Om du redan har en annan xRDP-session där startfilen behöver bytas, spara arbetet och logga ut från den också. Välj nu **Växla RDP** i sessionsmenyn vid lokal inloggning.
 5. Logga in i Ubuntu. När xRDP-rutan visas, välj **Xorg** och logga in med samma användarnamn och lösenord. Öppna dina program här.
+
+## Uppgradera från 1.0.0
+
+Version 1.0.1 startar den lokala visaren via ett enda kommando. Det förhindrar att Xsession väljer standardskrivbordet om inloggningshanteraren delar upp kommandot i flera argument. Kör i den befintliga projektmappen.
+
+```sh
+git pull --ff-only
+./build.sh
+sudo apt install --no-install-recommends ./dist/vaxla-rdp_1.0.1_all.deb
+vaxla-rdp kontroll
+```
+
+Bytet gäller vid nästa lokala inloggning. Om du redan är inloggad i vanlig Xfce, spara det lokala arbetet och logga ut från just det skrivbordet. Om du vill behålla det befintliga xRDP-skrivbordet, stäng bara fjärrklientens fönster. Välj **Växla RDP** på datorn och därefter **Xorg** i den andra inloggningsrutan. Två redan öppna skrivbord kan inte slås ihop.
 
 ## Anslut på distans
 
@@ -52,7 +65,12 @@ Avbryt privat arbete om något steg misslyckas. Skyddet gäller mot insyn från 
 
 ## Vid problem
 
-- Kör `vaxla-rdp kontroll` för att kontrollera inställningarna. Kommandot testar inte en faktisk inloggning. Se också `systemctl status xrdp xrdp-sesman` och `sudo journalctl -u xrdp -u xrdp-sesman -b`.
+Kör `vaxla-rdp kontroll` i en terminal på skrivbordet före och efter övertagandet. Jämför de två första raderna. Kommandot kontrollerar även inställningarna, men kan inte se vad den fysiska skärmen visar.
+
+- Om du hamnar direkt på skrivbordet utan den andra inloggningsrutan och ser exempelvis `DISPLAY=:0  XRDP_SESSION=saknas`, är du sannolikt i vanlig Xfce. Kontrollera sessionsvalet vid nästa lokala inloggning. Kommandot `aktivera` ändrar inte ditt tidigare sessionsval.
+- `DISPLAY=:10.0` lokalt och `:11.0` på distans betyder olika X-servrar på samma värd. `:10` och `:10.0` är däremot samma skärm. En enda oförändrad Xfce-process och samma öppna dokument är bra tecken på återanslutning. PID-listan gäller alla kontots Xfce-processer på datorn.
+- Om båda visar xRDP men olika X-servrar, kontrollera `sudo grep -E 'created session|reconnected session|starting Xorg' /var/log/xrdp-sesman.log | tail -12`. Vid ett övertagande förväntas `reconnected session`. Loggen kan innehålla användarnamn och IP-adresser. Maskera dem innan du delar den.
+
 - Om en egen ~/startwm.sh redan finns lämnas den orörd. Om den redan startar Xfce och är körbar kan du använda den. Annars behöver du först granska och säkerhetskopiera din befintliga startfil.
 - I /etc/xrdp/sesman.ini ska [Sessions] ha Policy=Default och KillDisconnected=false. I [Globals] ska EnableUserWindowManager=true och UserWindowManager=startwm.sh vara satta. Ändringar av xRDP:s globala inställningar berör alla användare.
 - Tillägget utgår från en vanlig xRDP-konfiguration med en TCP-port, läsbart publikt certifikat och stöd för TLS. Det läser normalt /etc/xrdp/cert.pem. Om loggen visar att xRDP saknar läsrättighet till Ubuntus standardnyckel, kontrollera gruppen ssl-cert för tjänstekontot xrdp. Ge inte din vanliga användare åtkomst till privatnyckeln.
