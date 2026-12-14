@@ -1,0 +1,119 @@
+#!/usr/bin/python3
+"""Växla RDP – lokal åtkomst till datorns xRDP-session."""
+import argparse
+import configparser
+import hashlib
+import os
+from pathlib import Path
+import re
+import shutil
+import ssl
+import subprocess
+import sys
+
+CONFIG = Path("/etc/xrdp")
+START = Path.home() / "startwm.sh"
+XFCE = """#!/bin/sh
+# Växla RDP – only invoked by xrdp-sesman
+unset SESSION_MANAGER DBUS_SESSION_BUS_ADDRESS WAYLAND_DISPLAY
+export XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP=XFCE DESKTOP_SESSION=xfce
+export XDG_MENU_PREFIX=xfce-
+exec /usr/bin/dbus-run-session -- /usr/bin/xfce4-session
+"""
+
+
+def read_ini(name):
+    ini = configparser.ConfigParser(interpolation=None, strict=False,
+                                    inline_comment_prefixes=(";", "#"))
+    with (CONFIG / name).open() as stream:
+        ini.read_file(stream)
+    return ini
+
+
+def settings():
+    ses = read_ini("sesman.ini")
+    rdp = read_ini("xrdp.ini")
+    if (ses.get("Sessions", "Policy", fallback="Default").lower() != "default"
+            or ses.getboolean("Sessions", "KillDisconnected", fallback=False)):
+        raise ValueError("Använd Policy=Default och KillDisconnected=false i [Sessions] i sesman.ini.")
+    if (not ses.getboolean("Globals", "EnableUserWindowManager", fallback=False)
+            or ses.get("Globals", "UserWindowManager", fallback="") != "startwm.sh"):
+        raise ValueError("Kräver EnableUserWindowManager=true och UserWindowManager=startwm.sh i sesman.ini.")
+    if rdp.get("Xorg", "code", fallback="") != "20":
+        raise ValueError("Xorg-profilen saknas. Kontrollera xorgxrdp och xrdp.ini.")
+    opts = rdp["Globals"]
+    if (opts.get("security_layer", "negotiate").lower() not in ("tls", "negotiate")
+            or opts.getboolean("require_credentials", fallback=False)
+            or opts.get("autorun", "").lower() not in ("", "xorg")):
+        raise ValueError("Kräver TLS och interaktiv Xorg-inloggning i xrdp.ini.")
+    match = re.fullmatch(r"(?:tcp://(?:127\.0\.0\.1|\.)?:)?(\d{1,5})", opts.get("port", "3389"))
+    if not match or not 1 <= int(match[1]) <= 65535:
+        raise ValueError("Använd en enkel TCP-port med lokal åtkomst i xrdp.ini.")
+    cert = CONFIG / (opts.get("certificate") or "cert.pem")
+    pem = cert.read_text().split("-----END CERTIFICATE-----")[0] + "-----END CERTIFICATE-----"
+    digest = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).digest()
+    return int(match[1]), digest
+
+
+def activate():
+    if START.is_symlink() or START.exists():
+        if not START.is_symlink() and START.is_file() and START.read_text() == XFCE:
+            return
+        raise ValueError(f"{START} finns redan och lämnas orörd. Se guiden.")
+    with START.open("x") as stream:
+        stream.write(XFCE)
+        os.fchmod(stream.fileno(), 0o700)
+
+
+def command(port, digest):
+    binary = shutil.which("xfreerdp3") or shutil.which("xfreerdp")
+    if not binary:
+        raise ValueError("FreeRDP saknas.")
+    version = subprocess.run([binary, "/version"], capture_output=True, text=True, timeout=5)
+    major = re.search(r"FreeRDP version ([23])\.", version.stdout + version.stderr)
+    if not major:
+        raise ValueError("Kunde inte identifiera FreeRDP 2 eller 3.")
+    fingerprint = digest.hex(":") if major[1] == "2" else digest.hex()
+    # Empty fields allow xRDP's graphical login prompt. Never pass a password.
+    return [binary, f"/v:127.0.0.1:{port}", "/u:", "/d:", "/p:", "/f",
+            "/bpp:32", "/sec:tls", f"/cert:fingerprint:sha256:{fingerprint}",
+            "-auto-reconnect", "-clipboard"]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=["aktivera", "kontroll", "lokal", "avaktivera"])
+    action = parser.parse_args().action
+    try:
+        if os.getuid() == 0:
+            raise ValueError("Kör som din vanliga användare, utan sudo.")
+        if action == "avaktivera":
+            if START.is_symlink() or START.read_text() != XFCE:
+                raise ValueError("Filen är inte skapad av Växla eller har ändrats. Lämnas orörd.")
+            START.unlink()
+            return 0
+        port, digest = settings()
+        if action == "aktivera":
+            activate()
+        if not START.is_file() or not os.access(START, os.X_OK):
+            raise ValueError("Kör vaxla-rdp aktivera först.")
+        if action != "lokal":
+            print(f"Xorg, port {port}. Startfil: {START}")
+            print(f"Certifikat SHA-256: {digest.hex(':')}")
+            print("Kontrollera anslutningen från en annan dator före användning.")
+            return 0
+        args = command(port, digest)
+        # Exiting FreeRDP ends only the local display manager session.
+        # No supervisor, retry loop or automatic reconnect.
+        with open(os.devnull) as null:
+            os.dup2(null.fileno(), 0)
+        os.execv(args[0], args)
+    except (OSError, ValueError, KeyError, configparser.Error, subprocess.SubprocessError) as exc:
+        print(f"Växla RDP: {exc}", file=sys.stderr)
+        if action == "lokal":
+            subprocess.run(["xmessage", "-center", "-timeout", "25", f"Vaxla RDP: {exc}"])
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
