@@ -24,7 +24,7 @@ class TestSession(unittest.TestCase):
         self.rdp = self.root / "xrdp.ini"
         self.ses.write_text("[Globals]\nEnableUserWindowManager=true\nUserWindowManager=startwm.sh\n"
                             "[Sessions]\nKillDisconnected=false\nPolicy=Default\n")
-        self.rdp.write_text("[Globals]\nport=3389\ncertificate=\n[Xorg]\ncode=20\n")
+        self.rdp.write_text("[Globals]\nport=3389\nallow_multimon=true\ncertificate=\n[Xorg]\ncode=20\n")
         (self.root / "cert.pem").write_text("-----BEGIN CERTIFICATE-----\nYQ==\n-----END CERTIFICATE-----\n")
 
     def test_xsession_launcher(self):
@@ -106,9 +106,22 @@ class TestSession(unittest.TestCase):
             with patch("shutil.which", return_value="/usr/bin/xfreerdp"), patch("subprocess.run", return_value=output):
                 args = app["command"](port, digest)
             self.assertIn("/v:127.0.0.1:3389", args)
+            self.assertIn("/multimon", args)
+            self.assertIn("/f", args)
+            self.assertNotIn("/span", args)
             self.assertIn("-auto-reconnect", args)
             self.assertIn("/sec:tls", args)
             self.assertIn("/cert:fingerprint:sha256:" + (digest.hex(":") if v == "2" else digest.hex()), args)
+
+    def test_multimon_disabled(self):
+        default = self.rdp.read_text()
+        for value in ("allow_multimon=false", "", "allow_multimon=true"):
+            with self.subTest(value=value):
+                self.rdp.write_text(default.replace("allow_multimon=true", value))
+                with patch("sys.stderr", new_callable=io.StringIO) as error:
+                    port, _ = app["settings"]()
+                self.assertEqual(port, 3389)
+                self.assertEqual("allow_multimon=true" in error.getvalue(), value != "allow_multimon=true")
 
 
 if __name__ == "__main__":

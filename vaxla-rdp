@@ -42,6 +42,9 @@ def settings():
     if rdp.get("Xorg", "code", fallback="") != "20":
         raise ValueError("Xorg-profilen saknas. Kontrollera xorgxrdp och xrdp.ini.")
     opts = rdp["Globals"]
+    if not opts.getboolean("allow_multimon", fallback=False):
+        print("Varning: Flerskärmsstöd saknas eller är avstängt i xRDP. Kontrollera "
+              "allow_multimon=true under [Globals] i /etc/xrdp/xrdp.ini.", file=sys.stderr)
     if (opts.get("security_layer", "negotiate").lower() not in ("tls", "negotiate")
             or opts.getboolean("require_credentials", fallback=False)
             or opts.get("autorun", "").lower() not in ("", "xorg")):
@@ -75,7 +78,7 @@ def command(port, digest):
         raise ValueError("Kunde inte identifiera FreeRDP 2 eller 3.")
     fingerprint = digest.hex(":") if major[1] == "2" else digest.hex()
     # Empty fields allow xRDP's graphical login prompt. Never pass a password.
-    return [binary, f"/v:127.0.0.1:{port}", "/u:", "/d:", "/p:", "/f",
+    return [binary, f"/v:127.0.0.1:{port}", "/u:", "/d:", "/p:", "/f", "/multimon",
             "/bpp:32", "/sec:tls", f"/cert:fingerprint:sha256:{fingerprint}",
             "-auto-reconnect", "-clipboard"]
 
