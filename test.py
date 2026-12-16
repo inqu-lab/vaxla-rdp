@@ -48,7 +48,7 @@ class TestSession(unittest.TestCase):
     def test_xsession_accepts_packaged_command(self):
         repo = Path(__file__).resolve().parent
         for name in ("build.sh", "README.md", "vaxla-rdp", "vaxla-rdp-session", "vaxla-rdp.desktop",
-                     "vaxlad.py", "vaxlad.service", "viewer.py", "desktop.py", "vaxla-disconnect.desktop"):
+                     "vaxlad.py", "vaxlad.service", "local_lock.py", "viewer.py", "desktop.py", "vaxla-disconnect.desktop"):
             (self.root / name).symlink_to(repo / name)
         subprocess.run(["sh", "build.sh"], cwd=self.root, check=True, stdout=subprocess.PIPE)
         package, = (self.root / "dist").glob("*.deb")
@@ -133,9 +133,19 @@ class TestSession(unittest.TestCase):
         with patch.dict(os.environ, env, clear=True), patch("os.getuid", return_value=1000), \
                 patch("sys.argv", ["vaxla-rdp", "local"]), patch("subprocess.run") as run, \
                 patch("viewer.run", return_value=0) as attach:
+            run.return_value.stdout = "yes\n"
             self.assertEqual(app["main"](), 0)
             self.assertEqual(run.call_args.args[0], ["systemctl", "--user", "start", "vaxlad.service"])
             attach.assert_called_once_with(Path("/run/user/1000/vaxla"), "local")
+
+    def test_missing_linger_warning_cannot_time_out_into_desktop(self):
+        for choice in [0, 1, 10]:
+            with self.subTest(choice=choice), patch("subprocess.run") as run, \
+                    patch("sys.stderr", new_callable=io.StringIO):
+                run.side_effect = [subprocess.CompletedProcess([], 0, "no\n"),
+                                   subprocess.CompletedProcess([], choice)]
+                self.assertEqual(app["confirm_persistence"](), choice == 10)
+                self.assertIn("xmessage", run.call_args.args[0])
 
     def test_multimon_disabled(self):
         default = self.rdp.read_text()

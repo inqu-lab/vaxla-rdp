@@ -45,7 +45,8 @@ class ViewerTests(unittest.TestCase):
 
     @patch("viewer._window_manager", return_value=(0, 0))
     @patch("viewer._command")
-    def test_rejection_and_early_revocation(self, command, wm):
+    @patch("viewer.local_lock.watch", return_value=["sleep", "10"])
+    def test_rejection_and_early_revocation(self, watch, command, wm):
         for reply in (b"BUSY\n", b"OK", b"OK\nSTOP", b"OK\n"):
             directory = Path(tempfile.gettempdir()) / "private"
             local, daemon = socket.socketpair()

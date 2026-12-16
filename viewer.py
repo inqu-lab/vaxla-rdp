@@ -11,6 +11,8 @@ import subprocess
 import tempfile
 import time
 
+import local_lock
+
 
 def _acquire(control, path, mode):
     # A Type=exec user service may still be starting its virtual display.
@@ -117,18 +119,31 @@ def run(directory: Path, mode: str) -> int:
                    XAUTHORITY=os.environ.get("XAUTHORITY") or str(Path.home() / ".Xauthority"),
                    NO_AT_BRIDGE="1", GDK_BACKEND="x11")
         busfd, wmfd = _window_manager(stack, env)
+        # Register the watcher before starting the viewer. ExitStack then
+        # reaps the viewer before releasing the sleep inhibitor on lock.
+        lock_fds = []
+        if mode == "local":
+            watcher, watchfd = stack.enter_context(_process(
+                local_lock.watch(env), env, stdout=subprocess.PIPE))
+            lock_fds = [watcher.stdout, watchfd]
+
         control = stack.enter_context(socket.socket(socket.AF_UNIX, socket.SOCK_STREAM))
         _acquire(control, directory / "control", mode)
-        if select.select([control], [], [], 0)[0]:
+        if select.select([control, *lock_fds], [], [], 0)[0]:
             return 0  # Revoked during startup.
 
         # The inherited descriptor holds the lease even if the launcher dies
         # first. The daemon waits for EOF before admitting the next display.
         child, pidfd = stack.enter_context(_process(
             _command(directory / "desktop.sock"), env, pass_fds=(control.fileno(),)))
-        ready = select.select([control, pidfd, busfd, wmfd], [], [])[0]
+        ready = select.select([control, pidfd, busfd, wmfd, *lock_fds], [], [])[0]
         if control in ready:
             return 0  # Any data or EOF revokes the lease.
+        if lock_fds:
+            if watchfd in ready:
+                raise RuntimeError("The local screen lock monitor stopped. Check xss-lock.")
+            if watcher.stdout in ready:
+                return 0  # End only the local LightDM session.
         if pidfd in ready:
             return child.wait()
         return 1

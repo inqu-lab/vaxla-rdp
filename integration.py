@@ -70,7 +70,9 @@ def two_monitors(path, ready):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dual", action="store_true", help="Use two local monitors and one remote monitor")
-    dual = parser.parse_args().dual
+    parser.add_argument("--lock", action="store_true", help="Exercise idle locking and a simulated suspend")
+    args = parser.parse_args()
+    dual = args.dual
     if not os.getuid():
         sys.exit("Run the test as a normal user.")
     os.umask(0o077)
@@ -79,7 +81,8 @@ def main():
         directory = base / "vaxla"
         directory.mkdir()
         env = {k: os.environ[k] for k in ("PATH", "LD_LIBRARY_PATH", "XDG_DATA_DIRS") if k in os.environ}
-        env.update(HOME=tmp, XDG_RUNTIME_DIR=tmp, LANG="C.UTF-8")
+        env.update(HOME=tmp, XDG_RUNTIME_DIR=tmp, LANG="C.UTF-8",
+                   DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={base}/no-system-bus")
 
         def start(args, **extra):
             p = sp.Popen(args, env=dict(env, **extra), stdin=sp.DEVNULL)
@@ -106,10 +109,25 @@ def main():
             wait_for(lambda: p.poll() is None and Path(f"/tmp/.X11-unix/X{display[1:]}").is_socket())
             return display
 
+        seat_env = {}
+        if args.lock:
+            # Give xss-lock an isolated login manager, never use the host system bus.
+            bus = sp.Popen(["dbus-daemon", "--session", "--nofork", "--print-address=1"],
+                           env=env, stdout=sp.PIPE, text=True)
+            tasks.callback(bus.stdout.close)
+            tasks.callback(stop, bus)
+            address = bus.stdout.readline().strip()
+            assert address
+            login = start(["/usr/bin/python3", Path(__file__).with_name("simulate_logind.py"), base],
+                          DBUS_SESSION_BUS_ADDRESS=address)
+            wait_for((base / "test-ready").exists)
+            seat_env.update(DBUS_SYSTEM_BUS_ADDRESS=address, XDG_SESSION_ID="test")
+            inhibited = base / "inhibited"
+
         def attach(mode, display):
             return start([sys.executable, "-c",
                           "import sys,viewer,pathlib; sys.exit(viewer.run(pathlib.Path(sys.argv[1]),sys.argv[2]))",
-                          directory, mode], DISPLAY=display, XAUTHORITY=str(base / "outer"))
+                          directory, mode], DISPLAY=display, XAUTHORITY=str(base / "outer"), **seat_env)
 
         def call(action):
             with socket.socket(socket.AF_UNIX) as s:
@@ -200,6 +218,47 @@ def main():
         first = attach("local", local)
         wait_for(lambda: shown(local, local_size))
         assert call("status") == f"{display} local"
+
+        if args.lock:
+            wait_for(inhibited.exists)
+            login.send_signal(signal.SIGUSR1)
+            assert first.wait(timeout=5) == 0
+            wait_for(lambda: not inhibited.exists())
+            assert call("status") == f"{display} idle"
+            assert "VNC" not in command(local, "xwininfo", "-root", "-tree")
+            print("OK simulated suspend, local viewer closed, sleep inhibitor released", flush=True)
+
+            settings = base / ".config/vaxla/idle-seconds"
+            settings.parent.mkdir(exist_ok=True, parents=True)
+            settings.write_text("3\n")
+            first = attach("local", local)
+            wait_for(lambda: shown(local, local_size))
+            wait_for(inhibited.exists)
+            command(local, "xdotool", "mousemove", "90", "90")
+            time.sleep(1.7)
+            command(local, "xdotool", "mousemove", "180", "180")
+            time.sleep(1.7)
+            assert first.poll() is None
+            assert first.wait(timeout=5) == 0
+            assert "VNC" not in command(local, "xwininfo", "-root", "-tree")
+            assert call("status") == f"{display} idle"
+            assert sample.poll() is None
+            wait_for(lambda: not inhibited.exists())
+            print("OK physical input reset the idle clock, then local auto-lock", flush=True)
+
+            first = attach("remote", remote)
+            wait_for(lambda: shown(remote, "1024x768"))
+            login.send_signal(signal.SIGUSR1)
+            time.sleep(3.5)
+            assert first.poll() is None and not inhibited.exists()
+            assert call("status") == f"{display} remote"
+            settings.unlink()
+            back = attach("local", local)
+            assert first.wait(timeout=5) == 0
+            first = back
+            wait_for(lambda: shown(local, local_size))
+            assert sample.poll() is None
+            print("OK remote viewer unaffected, same application after local login", flush=True)
 
         # A display change may focus another window. Activate the probe first,
         # then send Return only to the physical side of the viewer.

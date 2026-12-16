@@ -1,8 +1,10 @@
 # Växla 2.0 for Ubuntu with Xfce
 
-**Beta 2 for Ubuntu 24.04 LTS, X11 and LightDM.** Choose **Växla 2.0** at the Ubuntu login screen and sign in once. Your Xfce desktop opens directly, without a second xRDP login or a local FreeRDP client. From another computer, use a standard RDP client and the same Linux account.
+**Beta 3 for Ubuntu 24.04 LTS, X11 and LightDM.** Choose **Växla 2.0** at the Ubuntu login screen and sign in once. Your Xfce desktop opens directly, without a second xRDP login or a local FreeRDP client. From another computer, use a standard RDP client and the same Linux account.
 
 Växla creates a persistent desktop. It cannot move applications already running in a regular Xfce session or Växla 1.0.2 into that desktop. **Test with non-sensitive content first.** Verify the complete handoff with LightDM, a real remote login and all your physical monitors before using it for private work.
+
+**New in beta 3** — The local viewer disconnects after five minutes without input and when systemd-logind signals sleep. [Check lingering and test automatic locking](#automatic-local-locking) before leaving work open.
 
 ## Prepare the host
 
@@ -16,10 +18,12 @@ Växla creates a persistent desktop. It cannot move applications already running
 Use the directory containing the downloaded package. To build it yourself, see [Build and test](#build-and-test). Ubuntu installs dependencies from its package repositories. Enable Ubuntu Universe for xRDP and TigerVNC.
 
 ```sh
-sudo apt install --no-install-recommends ./vaxla-rdp_2.0.0~beta2_all.deb
+sudo apt install --no-install-recommends ./vaxla-rdp_2.0.0~beta3_all.deb
 ```
 
-If you are **upgrading from 1.0.2 or beta 1**, run the following command once after installing beta 2 to remove the previous unmodified Växla startup script. The activation step below creates the new script. Växla leaves custom files and symbolic links untouched. If you have your own `~/startwm.sh`, review and back it up before deciding whether to replace it.
+**Upgrading from beta 2** keeps your startup script. Skip the deactivate step. Check that lingering is enabled before disconnecting. Choose **Disconnect Växla**, verify that LightDM asks you to sign in and start a fresh local Växla session to load the new viewer. The existing Xfce desktop can stay open.
+
+If you are **upgrading from 1.0.2 or beta 1**, run the following command once after installing beta 3 to remove the previous unmodified Växla startup script. The activation step below creates the new script. Växla leaves custom files and symbolic links untouched. If you have your own `~/startwm.sh`, review and back it up before deciding whether to replace it.
 
 ```sh
 vaxla-rdp deactivate
@@ -32,7 +36,7 @@ loginctl show-user "$USER" -p Linger
 sudo loginctl enable-linger "$USER"
 ```
 
-Lingering starts your systemd user manager at boot and allows background services for this account to keep running after logout. Växla starts the desktop on the first connection. Without lingering, disconnecting the last viewer may close applications with unsaved work.
+Lingering starts your systemd user manager at boot and allows background services for this account to keep running after logout. Växla starts the desktop on the first connection. Without lingering, disconnecting the last viewer may close applications with unsaved work. If Växla cannot verify lingering, it warns you at local login. The warning returns to the login screen after 30 seconds unless you choose Continue.
 
 Activate Växla for your account and check the configuration.
 
@@ -54,6 +58,23 @@ Activation creates `~/startwm.sh` and reloads your systemd user configuration. S
 Avoid running regular Xfce alongside Växla on the same account. For multiple monitors, enable extended desktop mode before connecting. On Windows, use `mstsc /multimon`. Check `allow_multimon=true` under `[Globals]` in `/etc/xrdp/xrdp.ini` and run `xrandr --listmonitors` inside Växla to verify the layout.
 
 Resolution and monitor placement depend on both viewers. Mixed display scaling, audio, device redirection and graphics performance remain unverified. Clipboard sharing between the viewer and the virtual desktop is disabled.
+
+## Automatic local locking
+
+Växla runs `xss-lock` on the physical X11 display. When the idle timer expires or systemd-logind announces suspend or hibernation, Växla closes the local viewer and ends its LightDM session. Sign in to **Växla 2.0** again to return to the same applications. A separate lock inside Xfce may still ask for its own unlock. Use **Disconnect Växla** to lock immediately.
+
+**Disable automatic and passwordless login and confirm `Linger=yes` first.** Automatic login could reopen the viewer. Without lingering, the last disconnect can stop your desktop and lose unsaved changes. Check lingering and the idle timeout with `loginctl show-user "$USER" -p Linger` and `vaxla-rdp check`.
+
+The default timeout is 300 seconds. To set it to ten minutes, run the following commands as the user who signs in locally.
+
+```sh
+mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/vaxla"
+printf '%s\n' 600 > "${XDG_CONFIG_HOME:-$HOME/.config}/vaxla/idle-seconds"
+```
+
+Use a whole number from 1 to 32767 seconds. The file is read at the next local login. Removing the file restores the default. The timer measures input on the physical display. It does not apply to a remote viewer. Putting the host to sleep can still interrupt network connections.
+
+Test with a disposable document. Leave the local computer idle past the timeout, then check every monitor and confirm that keyboard or mouse activity cannot reopen the desktop without authentication. Sign in again and check that your document is still open. Repeat after suspending and waking the computer. If either test fails, use **Disconnect Växla**, check that LightDM requires authentication and avoid leaving private work on the screen. Sleep locking relies on the systemd-logind sleep notification and a working local X11 session.
 
 ## Verify screen privacy
 
@@ -120,13 +141,17 @@ python3 test.py
 cd dist
 ```
 
-The optional graphics test requires the package's runtime dependencies plus `xvfb`, `xdotool`, `x11-xserver-utils` and `procps`. Run these commands as a regular user in a test environment, from the source directory.
+The optional graphics test requires the package's runtime dependencies plus `xvfb`, `xdotool` and `procps`. For `--lock`, also install `python3-gi` and `gir1.2-glib-2.0`. Run these commands as a regular user in a test environment, from the source directory.
 
 ```sh
 python3 integration.py
 python3 integration.py --dual
+python3 integration.py --lock
+python3 integration.py --dual --lock
 ```
 
 The test launches real Xfce with a temporary home directory and virtual monitors. It checks that the same window survives two handoffs, verifies resolution, input, disconnection and X11 access controls, and checks that Xtigervnc has no TCP sockets. The dual-monitor test switches from two 960 × 720 displays to one 1024 × 768 display and back.
+
+The lock test uses real X11 idle events and a private D-Bus service that simulates logind's sleep signal and delay inhibitor. It checks that local input resets the timer, the viewer closes, the open application survives and the remote viewer ignores the local timer. It does not suspend the test computer.
 
 The graphics test ran on Debian 13 with TigerVNC 1.15 and Ubuntu 24.04's TigerVNC 1.13.1. The dual-monitor test also passed with 1.13.1. The tests start the service code directly. They do not cover systemd login, PAM, LightDM, RDP over a network or physical monitors.

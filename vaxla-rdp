@@ -10,6 +10,7 @@ import ssl
 import subprocess
 import sys
 
+import local_lock
 import viewer
 from vaxlad import runtime, request
 
@@ -113,6 +114,23 @@ def check_linger():
     if result.stdout.strip() != "yes":
         print('The desktop may close after the last disconnect. See the guide for details on '
               'loginctl enable-linger.', file=sys.stderr)
+        return False
+    return True
+
+
+def confirm_persistence():
+    if check_linger():
+        return True
+    # A timed disconnect may remove the last login. Never let a user start
+    # work without a visible warning if the user service could stop with it.
+    warning = subprocess.run([
+        "xmessage", "-center", "-timeout", "30",
+        "-buttons", "Return to login:1,Continue:10", "-default", "Return to login",
+        "Växla could not verify that lingering is enabled.\n"
+        "Automatic locking may close your applications and lose unsaved work.\n"
+        'To keep them running, use sudo loginctl enable-linger "$USER" in a regular session.'
+    ])
+    return warning.returncode == 10
 
 
 def main():
@@ -140,6 +158,7 @@ def main():
                 report()
             digest = settings()
             print(f"xRDP certificate SHA-256: {digest}")
+            print(f"Local auto-lock setting: {local_lock.idle_seconds()} seconds of inactivity and before sleep.")
             check_linger()
             if action == "activate":
                 manager("daemon-reload")
@@ -150,6 +169,8 @@ def main():
         if action in ("local", "remote"):
             if not os.environ.get("DISPLAY") or os.environ.get("VAXLA_SESSION"):
                 raise ValueError("The viewer requires a separate X11 login.")
+            if action == "local" and not confirm_persistence():
+                return 1
             manager("start", "vaxlad.service")
             return viewer.run(runtime(), action)
         return 0
