@@ -1,9 +1,7 @@
 [Desktop Entry]
 Name=Disconnect Växla
-Name[sv]=Koppla från Växla
 Comment=Close the viewer and keep applications running
-Comment[sv]=Stäng visningen och lämna programmen öppna
-Exec=/usr/bin/vaxla-rdp koppla-fran
+Exec=/usr/bin/vaxla-rdp disconnect
 Icon=system-log-out
 OnlyShowIn=XFCE;
 Type=Application

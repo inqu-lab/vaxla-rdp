@@ -136,13 +136,13 @@ def main():
                         pass
                 daemon.wait(timeout=10)
         tasks.callback(cleanup_desktop)
-        first = attach("lokal", local)
+        first = attach("local", local)
 
         def ready():
             """Xfce did not start"""
             assert daemon.poll() is None and first.poll() is None
             try:
-                return call("status").endswith(" lokal")
+                return call("status").endswith(" local")
             except (FileNotFoundError, ConnectionRefusedError):
                 return False
 
@@ -181,8 +181,8 @@ def main():
         sample = start(["xmessage", "-center", "-title", "VaxlaProbe", "-default", "okay",
                         "Vaxla 2.0"], DISPLAY=display, XAUTHORITY=str(auth))
         wait_for(lambda: "VaxlaProbe" in inside("xwininfo", "-root", "-tree"))
-        for old, new, mode, size in [(local, remote, "fjarr", "1024x768"),
-                                      (remote, local, "lokal", local_size)]:
+        for old, new, mode, size in [(local, remote, "remote", "1024x768"),
+                                      (remote, local, "local", local_size)]:
             second = attach(mode, new)
             assert first.wait(timeout=10) == 0
             assert "VNC" not in command(old, "xwininfo", "-root", "-tree")
@@ -193,13 +193,13 @@ def main():
             first = second
 
         # Keep the application alive with no viewer, then open a fresh one.
-        assert call("koppla-fran") == "OK"
+        assert call("disconnect") == "OK"
         assert first.wait(timeout=5) == 0
-        assert call("status") == f"{display} ledig"
+        assert call("status") == f"{display} idle"
         assert sample.poll() is None
-        first = attach("lokal", local)
+        first = attach("local", local)
         wait_for(lambda: shown(local, local_size))
-        assert call("status") == f"{display} lokal"
+        assert call("status") == f"{display} local"
 
         # A display change may focus another window. Activate the probe first,
         # then send Return only to the physical side of the viewer.

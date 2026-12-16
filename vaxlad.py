@@ -73,15 +73,15 @@ class Seat:
             client.settimeout(2)
             action = request(client)
             if action == b"status\n":
-                client.sendall(f"{self.desktop.display} {self.mode or 'ledig'}\n".encode())
+                client.sendall(f"{self.desktop.display} {self.mode or 'idle'}\n".encode())
                 return
-            if action not in (b"lokal\n", b"fjarr\n", b"koppla-fran\n"):
+            if action not in (b"local\n", b"remote\n", b"disconnect\n"):
                 return
             if not self.release() or not self.desktop.alive():
                 client.sendall(b"BUSY\n")
                 return
             client.sendall(b"OK\n")
-            if action != b"koppla-fran\n":
+            if action != b"disconnect\n":
                 self.owner, self.mode = client, action.strip().decode("ascii")
         except OSError:
             # One failed login must not bring down the running desktop.
@@ -105,11 +105,11 @@ class Seat:
 
 def serve(directory):
     if os.getuid() == 0:
-        raise ValueError("Kör inte Växla som root.")
+        raise ValueError("Do not run Växla as root.")
     info = directory.lstat()
     if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
             or stat.S_IMODE(info.st_mode) != 0o700):
-        raise ValueError("Växla kräver en privat körkatalog (0700).")
+        raise ValueError("Växla requires a private runtime directory (0700).")
     # systemd creates and removes RuntimeDirectory. Reserve the control
     # name before starting X, but don't accept clients until X is ready.
     path = directory / "control"

@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Växla 2.0 – ett Xfce-skrivbord för lokal inloggning och xRDP."""
+"""Växla 2.0 – one Xfce desktop for local login and xRDP."""
 import argparse
 import configparser
 import hashlib
@@ -24,8 +24,12 @@ exec /usr/bin/dbus-run-session -- /usr/bin/xfce4-session
 """
 REMOTE = """#!/bin/sh
 # Växla 2.0 – xrdp-sesman
-exec /usr/bin/vaxla-rdp fjarr
+exec /usr/bin/vaxla-rdp remote
 """
+# Beta 1 wrote a Swedish command into the user's startup file.
+LAUNCHERS = (REMOTE.encode(), REMOTE.replace(" remote\n", " fjarr\n").encode())
+OLD_ACTIONS = {"aktivera": "activate", "avaktivera": "deactivate", "kontroll": "check",
+               "lokal": "local", "fjarr": "remote", "koppla-fran": "disconnect"}
 
 
 def read_ini(name):
@@ -41,15 +45,15 @@ def settings():
     rdp = read_ini("xrdp.ini")
     if (not ses.getboolean("Globals", "EnableUserWindowManager", fallback=False)
             or ses.get("Globals", "UserWindowManager", fallback="") != "startwm.sh"):
-        raise ValueError("Kräver EnableUserWindowManager=true och UserWindowManager=startwm.sh i sesman.ini.")
+        raise ValueError("Set EnableUserWindowManager=true and UserWindowManager=startwm.sh in sesman.ini.")
     if rdp.get("Xorg", "code", fallback="") != "20":
-        raise ValueError("Xorg-profilen saknas. Kontrollera xorgxrdp och xrdp.ini.")
+        raise ValueError("The Xorg profile is missing. Check xorgxrdp and xrdp.ini.")
     opts = rdp["Globals"]
     if not opts.getboolean("allow_multimon", fallback=False):
-        print("Varning: kontrollera allow_multimon=true i xrdp.ini.", file=sys.stderr)
+        print("Multiple monitors may be disabled. Check allow_multimon=true in xrdp.ini.", file=sys.stderr)
     if (opts.get("security_layer", "negotiate").lower() not in ("tls", "negotiate")
             or opts.get("autorun", "").lower() not in ("", "xorg")):
-        raise ValueError("Kräver stöd för TLS och Xorg i xrdp.ini.")
+        raise ValueError("Enable TLS and the Xorg profile in xrdp.ini.")
     cert = CONFIG / (opts.get("certificate") or "cert.pem")
     pem = cert.read_text().split("-----END CERTIFICATE-----")[0] + "-----END CERTIFICATE-----"
     return hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).digest().hex(":")
@@ -62,14 +66,14 @@ def template():
 
 
 def activate():
-    if template() == REMOTE.encode():
+    if template() in LAUNCHERS:
         if not os.access(START, os.X_OK):
-            raise ValueError(f"{START} saknar körrättighet.")
+            raise ValueError(f"{START} is not executable.")
         return
     if template() == LEGACY.encode():
-        raise ValueError("Startfil från Växla 1. Kör vaxla-rdp avaktivera först. Se uppgraderingsguiden.")
+        raise ValueError("Found a Växla 1 startup script. Run vaxla-rdp deactivate first. See the upgrade guide.")
     if START.is_symlink() or START.exists():
-        raise ValueError(f"{START} finns redan och lämnas orörd.")
+        raise ValueError(f"{START} already exists. No changes were made.")
     with START.open("x") as stream:
         stream.write(REMOTE)
         os.fchmod(stream.fileno(), 0o700)
@@ -96,63 +100,64 @@ def report():
     try:
         display, mode = control("status").split()
     except (FileNotFoundError, ConnectionRefusedError):
-        print("Växla har inget aktivt skrivbord.")
+        print("No Växla desktop is running.")
     else:
-        print(f"Växlas skrivbord: {display}   Visning: {mode}")
+        print(f"Växla desktop: {display}   Viewer: {mode}")
         if os.environ.get("DISPLAY", "").split(".")[0] != display:
-            print("Den här terminalen körs utanför Växlas skrivbord.")
+            print("This terminal is running outside the Växla desktop.")
 
 
 def check_linger():
     result = subprocess.run(["loginctl", "show-user", str(os.getuid()), "-p", "Linger", "--value"],
                             text=True, capture_output=True, timeout=5)
     if result.stdout.strip() != "yes":
-        print('Varning: skrivbordet kan avslutas vid sista frånkopplingen. Se guiden om '
+        print('The desktop may close after the last disconnect. See the guide for details on '
               'loginctl enable-linger.', file=sys.stderr)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["aktivera", "kontroll", "lokal", "fjarr",
-                                           "koppla-fran", "avaktivera"])
+    parser.add_argument("action", type=lambda name: OLD_ACTIONS.get(name, name),
+                        choices=["activate", "check", "local", "remote", "disconnect", "deactivate"],
+                        help="Set up or check your desktop, open a viewer, disconnect, or remove the startup script.")
     action = parser.parse_args().action
     try:
         if os.getuid() == 0:
-            raise ValueError("Kör som din vanliga användare, utan sudo.")
-        if action == "avaktivera":
-            if template() not in (REMOTE.encode(), LEGACY.encode()):
-                raise ValueError(f"{START} saknas eller har ändrats. Lämnas orörd.")
+            raise ValueError("Run Växla as your regular user without sudo.")
+        if action == "deactivate":
+            if template() not in (*LAUNCHERS, LEGACY.encode()):
+                raise ValueError(f"{START} is missing or has changed. No changes were made.")
             START.unlink()
             return 0
-        if action == "koppla-fran":
+        if action == "disconnect":
             if not os.environ.get("VAXLA_SESSION"):
-                raise ValueError("Kör kommandot inne på Växlas skrivbord.")
+                raise ValueError("Run this command inside the Växla desktop.")
             if control(action) != "OK":
-                raise ValueError("Kunde inte koppla från visaren.")
+                raise ValueError("Could not disconnect the viewer.")
             return 0
-        if action in ("aktivera", "kontroll"):
-            if action == "kontroll":
+        if action in ("activate", "check"):
+            if action == "check":
                 report()
             digest = settings()
-            print(f"xRDP-certifikat SHA-256: {digest}")
+            print(f"xRDP certificate SHA-256: {digest}")
             check_linger()
-            if action == "aktivera":
+            if action == "activate":
                 manager("daemon-reload")
                 activate()
-                print("Välj Växla 2.0 vid nästa lokala inloggning. Välj Xorg på distans.")
-        if template() != REMOTE.encode() or not os.access(START, os.X_OK):
-            raise ValueError("Kör vaxla-rdp aktivera först.")
-        if action in ("lokal", "fjarr"):
+                print("Select Växla 2.0 at your next local login. Select Xorg for remote access.")
+        if template() not in LAUNCHERS or not os.access(START, os.X_OK):
+            raise ValueError("Run vaxla-rdp activate first.")
+        if action in ("local", "remote"):
             if not os.environ.get("DISPLAY") or os.environ.get("VAXLA_SESSION"):
-                raise ValueError("Visaren kräver en separat X11-inloggning.")
+                raise ValueError("The viewer requires a separate X11 login.")
             manager("start", "vaxlad.service")
             return viewer.run(runtime(), action)
         return 0
     except (OSError, ValueError, RuntimeError, KeyError, configparser.Error, subprocess.SubprocessError) as exc:
         print(f"Växla: {exc}", file=sys.stderr)
-        if action in ("lokal", "fjarr") and os.environ.get("DISPLAY"):
+        if action in ("local", "remote") and os.environ.get("DISPLAY"):
             subprocess.run(["xmessage", "-center", "-timeout", "20",
-                            f"Växla: {exc}\nSe journalctl --user -u vaxlad.service"])
+                            f"Växla: {exc}\nSee journalctl --user -u vaxlad.service"])
         return 1
 
 

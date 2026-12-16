@@ -1,5 +1,5 @@
 [Unit]
-Description=Växla 2.0 – beständigt Xfce-skrivbord
+Description=Växla 2.0 – persistent Xfce desktop
 
 [Service]
 Type=exec

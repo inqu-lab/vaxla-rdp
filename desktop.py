@@ -1,4 +1,4 @@
-"""Växlas virtuella skrivbord. Visarna kan bytas utan att Xfce avslutas."""
+"""Växla keeps the virtual Xfce desktop running between viewers."""
 
 import os
 from pathlib import Path
@@ -17,7 +17,7 @@ def _display():
         if not (Path(f"/tmp/.X11-unix/X{number}").exists()
                 or Path(f"/tmp/.X{number}-lock").exists()):
             return f":{number}"
-    raise RuntimeError("Hittade ingen ledig X-skärm.")
+    raise RuntimeError("No free X display was found.")
 
 
 def _stop(process):
@@ -53,7 +53,7 @@ class Desktop:
                        input=f"add {self.display} . {secrets.token_hex(16)}\n",
                        text=True, check=True, timeout=5)
         if not self.authority.stat().st_size:
-            raise RuntimeError("Kunde inte skapa X11-behörighet för Växla.")
+            raise RuntimeError("Could not create X11 authorization for Växla.")
 
         # RFB relies on filesystem access to a private socket. Both TCP
         # listeners (RFB and X11) must stay disabled.
@@ -70,11 +70,11 @@ class Desktop:
                 ], pass_fds=(write_fd,), start_new_session=True)
             if (not select.select([ready], [], [], 8)[0]
                     or ready.readline(16) != f"{self.display[1:]}\n".encode()):
-                raise RuntimeError("Xtigervnc kunde inte starta Växlas X-skärm.")
+                raise RuntimeError("Xtigervnc could not start the Växla display.")
         info = self.socket.lstat()
         if (not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.getuid()
                 or info.st_mode & 0o077):
-            raise RuntimeError("Osäker åtkomst till Växlas visningsuttag.")
+            raise RuntimeError("The Växla display socket is not private.")
 
     def __enter__(self):
         try:

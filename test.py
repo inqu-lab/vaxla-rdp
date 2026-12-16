@@ -40,7 +40,7 @@ class TestSession(unittest.TestCase):
         self.assertEqual(entry["TryExec"], entry["Exec"])
         launcher = repo / Path(entry["Exec"]).name
         self.assertTrue(os.access(launcher, os.X_OK))
-        self.assertIn("exec /usr/bin/vaxla-rdp lokal", launcher.read_text().splitlines())
+        self.assertIn("exec /usr/bin/vaxla-rdp local", launcher.read_text().splitlines())
         subprocess.run(["sh", "-n", launcher], check=True)
 
     @unittest.skipUnless(Path("/etc/X11/Xsession.d/20x11-common_process-args").is_file(),
@@ -70,12 +70,35 @@ class TestSession(unittest.TestCase):
 
     def test_migration(self):
         self.start.write_text(app["LEGACY"])
-        with self.assertRaisesRegex(ValueError, "avaktivera"):
+        with self.assertRaisesRegex(ValueError, "deactivate"):
             app["activate"]()
-        with patch("sys.argv", ["vaxla-rdp", "avaktivera"]), patch("os.getuid", return_value=1000):
+        with patch("sys.argv", ["vaxla-rdp", "deactivate"]), patch("os.getuid", return_value=1000):
             self.assertEqual(app["main"](), 0)
         app["activate"]()
-        self.assertIn("exec /usr/bin/vaxla-rdp fjarr", self.start.read_text())
+        self.assertIn("exec /usr/bin/vaxla-rdp remote", self.start.read_text())
+
+    def test_beta1_remote_launcher_still_works(self):
+        self.start.write_text("#!/bin/sh\n# Växla 2.0 – xrdp-sesman\nexec /usr/bin/vaxla-rdp fjarr\n")
+        self.start.chmod(0o700)
+        with patch.dict(os.environ, {"DISPLAY": ":10"}, clear=True), patch("os.getuid", return_value=1000), \
+                patch("subprocess.run"), patch("viewer.run", return_value=0) as attach:
+            with patch("sys.argv", ["vaxla-rdp", "fjarr"]):
+                self.assertEqual(app["main"](), 0)
+            attach.assert_called_once_with(Path("/run/user/1000/vaxla"), "remote")
+            with patch("sys.argv", ["vaxla-rdp", "deactivate"]):
+                self.assertEqual(app["main"](), 0)
+        self.assertFalse(self.start.exists())
+
+    def test_english_cli_and_menu(self):
+        repo = Path(__file__).resolve().parent
+        help_text = subprocess.check_output([repo / "vaxla-rdp", "--help"], text=True)
+        for action in app["OLD_ACTIONS"].values():
+            self.assertIn(action, help_text)
+        self.assertNotIn("fjarr", help_text)
+        menu = configparser.ConfigParser()
+        menu.read(repo / "vaxla-disconnect.desktop")
+        self.assertEqual(menu["Desktop Entry"]["Exec"], "/usr/bin/vaxla-rdp disconnect")
+        self.assertEqual(menu["Desktop Entry"]["Name"], "Disconnect Växla")
 
     def test_symlink(self):
         self.start.symlink_to(self.rdp)
@@ -108,11 +131,11 @@ class TestSession(unittest.TestCase):
         self.rdp.unlink()
         env = {"DISPLAY": ":0"}
         with patch.dict(os.environ, env, clear=True), patch("os.getuid", return_value=1000), \
-                patch("sys.argv", ["vaxla-rdp", "lokal"]), patch("subprocess.run") as run, \
+                patch("sys.argv", ["vaxla-rdp", "local"]), patch("subprocess.run") as run, \
                 patch("viewer.run", return_value=0) as attach:
             self.assertEqual(app["main"](), 0)
             self.assertEqual(run.call_args.args[0], ["systemctl", "--user", "start", "vaxlad.service"])
-            attach.assert_called_once_with(Path("/run/user/1000/vaxla"), "lokal")
+            attach.assert_called_once_with(Path("/run/user/1000/vaxla"), "local")
 
     def test_multimon_disabled(self):
         default = self.rdp.read_text()
@@ -142,38 +165,38 @@ class TestSeat(unittest.TestCase):
         return client
 
     def test_transfer_requires_old_viewer_to_exit(self):
-        old = self.send("lokal")
+        old = self.send("local")
         self.assertEqual(vaxlad.request(old), b"OK\n")
-        self.assertEqual(vaxlad.request(self.send("status")), b":2025 lokal\n")
+        self.assertEqual(vaxlad.request(self.send("status")), b":2025 local\n")
         result = []
         def viewer():
             with old:
                 result.append(old.recv(1))
         closer = threading.Thread(target=viewer)
         closer.start()
-        new = self.send("fjarr")
+        new = self.send("remote")
         closer.join(2)
         self.assertEqual(result, [b""])
         self.assertEqual(vaxlad.request(new), b"OK\n")
-        self.assertEqual(vaxlad.request(self.send("status")), b":2025 fjarr\n")
+        self.assertEqual(vaxlad.request(self.send("status")), b":2025 remote\n")
         new.close()
-        self.assertEqual(vaxlad.request(self.send("koppla-fran")), b"OK\n")
-        self.assertEqual(vaxlad.request(self.send("status")), b":2025 ledig\n")
+        self.assertEqual(vaxlad.request(self.send("disconnect")), b"OK\n")
+        self.assertEqual(vaxlad.request(self.send("status")), b":2025 idle\n")
 
     def test_hung_viewer_blocks_takeover(self):
-        old = self.send("lokal")
+        old = self.send("local")
         self.assertEqual(vaxlad.request(old), b"OK\n")
         release = self.seat.release
         with patch.object(self.seat, "release", side_effect=lambda: release(0.01)):
-            self.assertEqual(vaxlad.request(self.send("fjarr")), b"BUSY\n")
-        self.assertEqual(self.seat.mode, "lokal")
+            self.assertEqual(vaxlad.request(self.send("remote")), b"BUSY\n")
+        self.assertEqual(self.seat.mode, "local")
         old.close()
-        self.assertEqual(vaxlad.request(self.send("fjarr")), b"OK\n")
+        self.assertEqual(vaxlad.request(self.send("remote")), b"OK\n")
 
     def test_unknown_command_and_other_user(self):
         self.send("other")
         with patch("vaxlad.os.getuid", return_value=os.getuid() + 1):
-            self.send("lokal")
+            self.send("local")
         self.assertIsNone(self.seat.owner)
 
     def test_private_runtime_dir_required(self):

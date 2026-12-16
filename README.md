@@ -1,107 +1,118 @@
-# Växla 2.0 för Ubuntu med Xfce
+# Växla 2.0 for Ubuntu with Xfce
 
-**Beta 1 för Ubuntu 24.04 LTS, X11 och LightDM.** Välj **Växla 2.0** vid Ubuntus inloggning. När du har loggat in öppnas ditt Xfce-skrivbord direkt. Den lokala xRDP-rutan och beroendet av FreeRDP är borta. På distans använder du fortfarande en vanlig RDP-klient och ditt Linuxkonto.
+**Beta 2 for Ubuntu 24.04 LTS, X11 and LightDM.** Choose **Växla 2.0** at the Ubuntu login screen and sign in once. Your Xfce desktop opens directly, without a second xRDP login or a local FreeRDP client. From another computer, use a standard RDP client and the same Linux account.
 
-Växla startar ett eget, beständigt skrivbord. Det går inte att flytta in program som redan körs i vanlig Xfce eller i Växla 1.0.2. **Prova först med ofarligt innehåll.** Hela kedjan med LightDM, en riktig fjärrinloggning och fysiska bildskärmar behöver testas på din dator.
+Växla creates a persistent desktop. It cannot move applications already running in a regular Xfce session or Växla 1.0.2 into that desktop. **Test with non-sensitive content first.** Verify the complete handoff with LightDM, a real remote login and all your physical monitors before using it for private work.
 
-## Förbered datorn
+## Prepare the host
 
-- Installera på datorn som du vill fjärrstyra. Använd ett personligt konto med lösenord. Stäng av automatisk och lösenordsfri lokal inloggning. Annars kan datorn visa skrivbordet igen när fjärrklienten tar över.
-- Begränsa inkommande RDP till ett betrott nät eller VPN **före installation**. Ubuntu kan starta xRDP automatiskt på TCP 3389 när paketet installeras. Exponera inte tjänsten mot internet. Växla ändrar varken brandvägg, PAM eller xRDP:s globala inställningar.
-- Spara ditt arbete. Logga ut från eventuella gamla xRDP-skrivbord via Xfces meny. Att stänga RDP-fönstret räcker inte. Installera från en vanlig lokal Xfce-session på samma konto. Andra användare med Växla 1 behöver också byta startfil eftersom paketet uppgraderas för hela datorn.
-- Kontrollera att du kan välja en vanlig Xfce-session i LightDM om du vill gå tillbaka.
+- Install Växla on the computer you want to control. Use a personal account with a password. Disable automatic and passwordless local login so the desktop cannot reopen locally when the remote viewer takes over.
+- **Before installation**, restrict incoming RDP connections to a trusted network or VPN. Ubuntu may start xRDP automatically on TCP port 3389 during installation. Keep this port off the public internet. Växla leaves your firewall, PAM and global xRDP settings unchanged.
+- Before upgrading from **1.0.2 or beta 1**, save your work and choose **Log Out** inside Växla's Xfce desktop. Log out of any older xRDP desktops too. Closing the RDP window only disconnects the client. Install from a regular local Xfce session using the same account. The package upgrade affects the whole computer, so each existing Växla user needs to update their startup script.
+- Check that LightDM offers a regular Xfce session in case you need to switch back.
 
-## Installation och uppgradering
+## Install or upgrade
 
-Kör kommandona i mappen med det nedladdade paketet. Om du bygger själv finns instruktioner längst ned. Ubuntu hämtar beroenden från sina paketkällor. Paketen för xRDP och TigerVNC behöver Ubuntu Universe.
-
-```sh
-sudo apt install --no-install-recommends ./vaxla-rdp_2.0.0~beta1_all.deb
-```
-
-**Endast vid byte från 1.0.2** kör du följande kommando en gång efter paketbytet. Det tar bort den gamla omodifierade Växla-mallen i `~/startwm.sh`. Egna filer och symboliska länkar lämnas kvar. Om du har en egen startfil behöver du granska och säkerhetskopiera den innan du väljer att ersätta den.
+Use the directory containing the downloaded package. To build it yourself, see [Build and test](#build-and-test). Ubuntu installs dependencies from its package repositories. Enable Ubuntu Universe for xRDP and TigerVNC.
 
 ```sh
-vaxla-rdp avaktivera
+sudo apt install --no-install-recommends ./vaxla-rdp_2.0.0~beta2_all.deb
 ```
 
-**För alla installationer** kontrollerar du först om kontot redan har `Linger=yes`. Om svaret är nej aktiverar du det med den andra raden för att behålla skrivbordet när sista inloggningen försvinner.
+If you are **upgrading from 1.0.2 or beta 1**, run the following command once after installing beta 2 to remove the previous unmodified Växla startup script. The activation step below creates the new script. Växla leaves custom files and symbolic links untouched. If you have your own `~/startwm.sh`, review and back it up before deciding whether to replace it.
+
+```sh
+vaxla-rdp deactivate
+```
+
+**For all installations**, check whether the account already has `Linger=yes`. Run the second command only if the result is `Linger=no`.
 
 ```sh
 loginctl show-user "$USER" -p Linger
 sudo loginctl enable-linger "$USER"
 ```
 
-Inställningen gäller hela kontot. Användarens systemd-hanterare startar vid uppstart och kan hålla bakgrundstjänster igång efter utloggning. Växla startar själva skrivbordet först vid första anslutningen. Utan linger kan sista frånkopplingen avsluta program med osparat arbete.
+Lingering starts your systemd user manager at boot and allows background services for this account to keep running after logout. Växla starts the desktop on the first connection. Without lingering, disconnecting the last viewer may close applications with unsaved work.
+
+Activate Växla for your account and check the configuration.
 
 ```sh
-vaxla-rdp aktivera
-vaxla-rdp kontroll
+vaxla-rdp activate
+vaxla-rdp check
 ```
 
-Aktiveringen skapar `~/startwm.sh` för ditt konto och laddar om användarens systemd-konfiguration. Spara SHA-256-värdet som visas för xRDP-certifikatet. Meddelandet om att Växla saknar aktivt skrivbord är normalt före första inloggningen.
+Activation creates `~/startwm.sh` and reloads your systemd user configuration. Save the SHA-256 fingerprint of the xRDP certificate for comparison when connecting remotely. Before the first login, the check should report that no Växla desktop is running.
 
-## Använd Växla
+## Use Växla
 
-1. **Lokalt.** Logga ut från vanliga Xfce. Välj **Växla 2.0** i LightDM och logga in som vanligt. Du ska komma direkt till skrivbordet. Ett separat skärmlås inne i Xfce kan fortfarande be om upplåsning efter inaktivitet.
-2. **På distans.** Anslut med exempelvis Windows Fjärrskrivbord eller Remmina. Använd TLS och verifiera serverns certifikat. Välj **Xorg** om du får välja session och logga in som samma användare. Undvik automatisk återanslutning i klienten. När en ny visare tar över avslutas den gamla.
-3. **Tillbaka vid datorn.** Logga in i **Växla 2.0** igen. Dina program ska finnas kvar och fjärrklienten ska tappa anslutningen.
-4. **Lämna skrivbordet öppet.** Välj **Koppla från Växla** i Xfces programmeny eller kör `vaxla-rdp koppla-fran` i en terminal på skrivbordet. Du kan också stänga RDP-fönstret. I det fallet kan xRDP behålla en frånkopplad visare tills nästa övertagande.
-5. **Avsluta skrivbordet.** Spara arbetet och välj **Logga ut** i Xfce. Då stängs programmen. Omstart, strömavbrott och stopp av användartjänsten avslutar också skrivbordet.
+1. **Sign in locally.** Log out of regular Xfce. Choose **Växla 2.0** in LightDM and sign in as usual. The desktop should open immediately. Xfce's own screen lock may still ask you to unlock the desktop after inactivity.
+2. **Connect remotely.** Use Windows Remote Desktop or Remmina with TLS and verify the host certificate. Choose **Xorg** if asked and sign in with the same account. Disable automatic reconnection in the client to prevent it from reclaiming the desktop. Each new viewer replaces the previous one.
+3. **Return to the computer.** Sign in to **Växla 2.0** again. Your applications should still be open and the remote client should disconnect.
+4. **Leave applications running.** Choose **Disconnect Växla** in the Xfce applications menu or run `vaxla-rdp disconnect` in a terminal inside Växla. You can also close the RDP window. In that case, xRDP may keep its viewer running until the next handoff.
+5. **End the desktop session.** Save your work and choose **Log Out** in Xfce. This closes your applications. Rebooting, losing power or stopping the user service also ends the desktop session.
 
-Kör inte vanlig Xfce parallellt med Växla på samma konto. Flera skärmar ska vara aktiverade som utökat skrivbord före anslutningen. Använd `mstsc /multimon` på Windows och kontrollera `allow_multimon=true` under `[Globals]` i xrdp.ini. Kontrollera resultatet med `xrandr --listmonitors` i Växla. Upplösning och skärmplacering beror på båda visarna. Skilda skalningsfaktorer, ljud, omdirigerade enheter och grafikprestanda är inte verifierade. Urklipp mellan visaren och det inre skrivbordet är avstängt.
+Avoid running regular Xfce alongside Växla on the same account. For multiple monitors, enable extended desktop mode before connecting. On Windows, use `mstsc /multimon`. Check `allow_multimon=true` under `[Globals]` in `/etc/xrdp/xrdp.ini` and run `xrandr --listmonitors` inside Växla to verify the layout.
 
-## Kontrollera skärmskyddet
+Resolution and monitor placement depend on both viewers. Mixed display scaling, audio, device redirection and graphics performance remain unverified. Clipboard sharing between the viewer and the virtual desktop is disabled.
 
-1. Öppna en textredigerare lokalt i Växla. Skriv en ofarlig provrad utan att spara. Kör `vaxla-rdp kontroll` och anteckna skrivbordets nummer.
-2. Anslut på distans. Kontrollera samma fönster, provrad och skrivbordsnummer. Kontrollera att **alla** fysiska skärmar visar inloggningsskärmen eller är släckta och kräver inloggning.
-3. Skriv en ny rad på distans. Den får inte visas på någon fysisk skärm. Kontrollera att den lokala musen och tangentbordet inte styr fjärrskrivbordet.
-4. Logga in lokalt igen. Båda raderna ska finnas kvar. Verifiera att fjärrklienten kopplas bort. Testa också att koppla från, vänta en minut och logga in igen.
+## Verify screen privacy
 
-Avbryt privat arbete om något steg misslyckas. Växla kan inte mäta vad en fysisk bildskärm visar. Skyddet gäller mot insyn från en frånkopplad visare. Processer på samma Linuxkonto och administratörer är betrodda.
+1. In a local Växla session, open a text editor. Type a harmless line and leave it unsaved. Run `vaxla-rdp check` and note the desktop display number.
+2. Connect remotely. Verify that the window, text and display number are unchanged. Check **every physical monitor**. Each should show the login screen or be blank, and the computer should require a login to regain access.
+3. Type a second line remotely. It must remain hidden on every physical monitor. Check that the local keyboard and mouse cannot control the remote desktop.
+4. Sign in locally again. Both lines should still be present, and the remote client should disconnect. Also try disconnecting, waiting one minute and signing back in.
 
-## Så fungerar det
+If any check fails, stop using Växla for private work. Växla cannot tell what a physical monitor shows. Its privacy controls protect against viewing from a disconnected client. The design trusts administrators and processes running under the same Linux account.
+
+## How it works
 
 ```text
-LightDM → lokal visare ──┐
-                         ├─ vaxlad → Xtigervnc → Xfce och dina program
-xRDP → Xorg → visare ────┘
+LightDM → local viewer ───┐
+                          ├─ vaxlad → Xtigervnc → Xfce and your applications
+xRDP → Xorg → viewer ─────┘
 ```
 
-- `vaxlad.service` är en systemd-tjänst för varje användare. Den körs utan root. Den hanterar en virtuell X11-skärm med egen Xauthority och en egen D-Bus för Xfce. Skrivbordets livstid är frikopplad från den lokala inloggningen och xRDP:s Xorg-session.
-- Båda visarna använder TigerVNC i helskärm med en separat Xfwm4. VNC-trafiken går över en privat Unix-socket i `/run/user/<uid>/vaxla/` med katalogläge 0700. Ingen TCP-port för VNC eller det inre X11-skrivbordet öppnas. Växla tar aldrig emot ditt kontolösenord.
-- Tjänsten kontrollerar anslutande användar-ID. Vid byte begär den att den tidigare visaren avslutas och väntar på att styranslutningen stängs. Om det tar för lång tid nekas övergången. TigerVNC är även inställt på att neka samtidig delning.
-- Den lokala visaren är själva LightDM-sessionen. När den stängs ska LightDM återgå till inloggningen. På distans startar xrdp-sesman visaren via `~/startwm.sh` efter sin vanliga autentisering. xRDP:s Xorg-session kan avslutas utan att programmen i Växla avslutas.
+- `vaxlad.service` runs under your own account as a systemd user service. It manages a virtual X11 display with its own Xauthority file and a separate D-Bus session for Xfce. The desktop can outlive both the local login and xRDP's Xorg session.
+- Both connections use a full-screen TigerVNC viewer with a separate Xfwm4 window manager. VNC traffic stays on a private Unix socket in `/run/user/<uid>/vaxla/` with directory permissions `0700`. Neither VNC nor the virtual X11 display listens on TCP. Växla never receives your account password.
+- The service checks the connecting user's ID. During a handoff, it asks the previous viewer to exit and waits for the control connection to close. If that times out, the service refuses the handoff. TigerVNC also rejects simultaneous sharing.
+- The local viewer is the LightDM session. When it exits, LightDM should return to the login screen. After normal remote authentication, xrdp-sesman launches the remote viewer through `~/startwm.sh`. Closing the outer Xorg session leaves the applications in Växla running.
 
-## Felsökning
+## Troubleshooting
 
 ```sh
-vaxla-rdp kontroll
+vaxla-rdp check
 systemctl --user status vaxlad.service
 journalctl --user -u vaxlad.service -b -n 60
 loginctl show-user "$USER" -p Linger
 ```
 
-- **Visning** anger vilken visare som senast fick tillgång. `fjarr` kan betyda en kvarvarande xRDP-session utan aktiv nätverksanslutning. `ledig` betyder att ingen visare är ansluten.
-- **Tillbaka vid inloggningen direkt.** Välj vanlig Xfce eller en textkonsol för felsökning. Kontrollera att användarens systemd och D-Bus körs, att `~/startwm.sh` är körbar och att Växla är aktiverat för rätt konto. Kör aldrig Växla med sudo.
-- **Fel skrivbord på distans.** Logga ut ur eventuella äldre xRDP-sessioner efter att arbetet sparats. Kontrollera `EnableUserWindowManager=true` och `UserWindowManager=startwm.sh` under `[Globals]` i `/etc/xrdp/sesman.ini`. Använd profilen Xorg i `/etc/xrdp/xrdp.ini`.
-- **Certifikatfel.** Kontrollera xRDP:s logg och att tjänstekontot xrdp kan läsa nyckeln, normalt via gruppen ssl-cert. Ge inte din vanliga användare åtkomst till privatnyckeln. Maskera användarnamn och adresser om du delar loggar.
+- **Viewer status.** `local` and `remote` identify the viewer holding access. A disconnected xRDP session can still show `remote` without a live network connection. `idle` means no viewer is attached.
+- **The login screen returns immediately.** Use regular Xfce or a text console to check that your systemd user manager and D-Bus are running, that `~/startwm.sh` is executable and that Växla is active for the correct account. Never run Växla with sudo.
+- **The remote desktop is different.** Save your work and log out of any older xRDP sessions. Check for `EnableUserWindowManager=true` and `UserWindowManager=startwm.sh` under `[Globals]` in `/etc/xrdp/sesman.ini`. Use the Xorg profile in `/etc/xrdp/xrdp.ini`.
+- **Certificate errors.** Check the xRDP log and make sure the `xrdp` service account can read the key, usually through the `ssl-cert` group. Keep the private key inaccessible to your regular account. Redact usernames and addresses before sharing logs.
 
-## Avinstallation och återgång till 1.0.2
+## Uninstall or return to 1.0.2
 
-Spara allt och logga ut **inifrån Växlas Xfce**. Välj därefter vanlig Xfce vid lokal inloggning. Kontrollera att tjänsten har avslutats. Vid avinstallation lämnas xRDP och dess nätverkstjänst kvar.
+Save everything and log out **from inside Växla's Xfce desktop**. Sign in locally to regular Xfce. Check that `vaxlad.service` has stopped. Removing Växla leaves xRDP and its network service installed.
 
 ```sh
-vaxla-rdp avaktivera
+vaxla-rdp deactivate
 sudo apt remove vaxla-rdp
 systemctl --user daemon-reload
 ```
 
-Om du själv aktiverade linger för Växla och inga andra tjänster behöver det kan du återställa med `sudo loginctl disable-linger "$USER"`. För att återgå till 1.0.2 installerar du därefter det gamla paketet med `sudo apt install ./vaxla-rdp_1.0.2_all.deb` och kör `vaxla-rdp aktivera` igen.
+If you enabled lingering for Växla and no other services need it, restore the previous setting with `sudo loginctl disable-linger "$USER"`.
 
-## Bygg och testa från källkod
+To return to 1.0.2, install the old package and use its original Swedish activation command.
 
-Kör i 2.0-källkatalogen med Python 3 och dpkg-deb. Paketet hamnar i `dist/`.
+```sh
+sudo apt install ./vaxla-rdp_1.0.2_all.deb
+vaxla-rdp aktivera
+```
+
+## Build and test
+
+Run these commands from the 2.0 source directory with Python 3 and `dpkg-deb` installed. The package is written to `dist/`.
 
 ```sh
 python3 test.py
@@ -109,6 +120,13 @@ python3 test.py
 cd dist
 ```
 
-Det separata grafiktestet kräver paketets körberoenden samt xvfb, xdotool, x11-xserver-utils och procps. Kör `python3 integration.py` i källkatalogen som vanlig användare i en testmiljö. Det startar en riktig Xfce-session med tillfällig hemkatalog och virtuella skärmar. Kör också `python3 integration.py --dual` för att växla mellan två virtuella skärmar på 960 × 720 och en på 1024 × 768 och tillbaka. Testet kontrollerar samma öppna fönster vid två byten, upplösning, inmatning, frånkoppling, X11-behörighet och att Xtigervnc saknar TCP-socklar.
+The optional graphics test requires the package's runtime dependencies plus `xvfb`, `xdotool`, `x11-xserver-utils` and `procps`. Run these commands as a regular user in a test environment, from the source directory.
 
-Grafiktestet har körts på Debian 13 med TigerVNC 1.15 och med Ubuntu 24.04:s TigerVNC 1.13.1. Även flerskärmstestet gick igenom med 1.13.1. Testet startar tjänstens kod direkt. Det täcker inte systemd-inloggning, PAM, LightDM, RDP över nätet eller fysiska skärmar.
+```sh
+python3 integration.py
+python3 integration.py --dual
+```
+
+The test launches real Xfce with a temporary home directory and virtual monitors. It checks that the same window survives two handoffs, verifies resolution, input, disconnection and X11 access controls, and checks that Xtigervnc has no TCP sockets. The dual-monitor test switches from two 960 × 720 displays to one 1024 × 768 display and back.
+
+The graphics test ran on Debian 13 with TigerVNC 1.15 and Ubuntu 24.04's TigerVNC 1.13.1. The dual-monitor test also passed with 1.13.1. The tests start the service code directly. They do not cover systemd login, PAM, LightDM, RDP over a network or physical monitors.

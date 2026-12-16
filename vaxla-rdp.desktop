@@ -1,6 +1,6 @@
 [Desktop Entry]
 Name=Växla 2.0
-Comment=Öppna ditt delade Xfce-skrivbord
+Comment=Open your shared Xfce desktop
 Exec=/usr/bin/vaxla-rdp-session
 TryExec=/usr/bin/vaxla-rdp-session
 Type=Application

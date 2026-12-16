@@ -1,4 +1,4 @@
-"""Växlas tunna X11-session för både LightDM och xrdp-sesman."""
+"""Växla X11 viewer for LightDM and xrdp-sesman."""
 import ctypes
 from contextlib import contextmanager, ExitStack
 import os
@@ -28,13 +28,13 @@ def _acquire(control, path, mode):
     control.sendall((mode + "\n").encode("ascii"))
     for byte in (b"O", b"K", b"\n"):
         if control.recv(1) != byte:
-            raise ConnectionError("Växla kunde inte ta över skrivbordet.")
+            raise ConnectionError("Växla could not take over the desktop.")
 
 
 def _command(path):
     # TigerVNC treats a regular file as a connection profile, not a socket.
     if not path.is_absolute() or not path.is_socket():
-        raise OSError("Skrivbordets privata Unix-uttag saknas.")
+        raise OSError("The private desktop socket is missing.")
     return [
         "xtigervncviewer", "-SecurityTypes=None", "-Shared=0",
         "-FullScreen=1", "-FullScreenMode=All", "-FullscreenSystemKeys=1",
@@ -87,12 +87,12 @@ def _window_manager(stack, env):
     # fullscreen window. Xfwm4 understands fullscreen over multiple monitors.
     # Give this outer WM its own xfconf, separate from the real desktop.
     if _wm_ready(env):
-        raise RuntimeError("Välj Växla vid inloggningen på en egen X11-skärm.")
+        raise RuntimeError("Select Växla at login on a separate X11 display.")
     bus, busfd = stack.enter_context(_process(
         ["dbus-daemon", "--session", "--nofork", "--print-address=1"],
         env, stdout=subprocess.PIPE))
     if not select.select([bus.stdout], [], [], 4)[0] or not (address := bus.stdout.readline().strip()):
-        raise RuntimeError("Kunde inte starta visningens D-Bus.")
+        raise RuntimeError("Could not start the viewer’s D-Bus session.")
     env["DBUS_SESSION_BUS_ADDRESS"] = os.fsdecode(address)
     wm, wmfd = stack.enter_context(_process(
         ["xfwm4", "--sm-client-disable", "--compositor=off"], env))
@@ -101,13 +101,13 @@ def _window_manager(stack, env):
         if _wm_ready(env):
             return busfd, wmfd
         time.sleep(0.05)
-    raise RuntimeError("Visningens fönsterhanterare startade inte.")
+    raise RuntimeError("The viewer’s window manager failed to start.")
 
 
 def run(directory: Path, mode: str) -> int:
     """Keep the lease open until the viewer has actually stopped."""
-    if mode not in ("lokal", "fjarr"):
-        raise ValueError("Okänd anslutningstyp.")
+    if mode not in ("local", "remote"):
+        raise ValueError("Unknown connection type.")
     with ExitStack() as stack:
         # xfconfd may still flush preferences after its private bus exits.
         # Keep any late writes in the user's transient logind directory.

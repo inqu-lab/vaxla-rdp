@@ -30,9 +30,9 @@ class ViewerTests(unittest.TestCase):
         sock = Mock()
         sock.connect.side_effect = [FileNotFoundError(), ConnectionRefusedError(), None]
         sock.recv.side_effect = [b"O", b"K", b"\n"]
-        viewer._acquire(sock, "/control", "fjarr")
+        viewer._acquire(sock, "/control", "remote")
         self.assertEqual(sleep.call_count, 2)
-        sock.sendall.assert_called_once_with(b"fjarr\n")
+        sock.sendall.assert_called_once_with(b"remote\n")
 
     @patch("viewer.subprocess.run")
     @patch("viewer.subprocess.check_output")
@@ -54,11 +54,11 @@ class ViewerTests(unittest.TestCase):
                 daemon.sendall(reply)
                 daemon.shutdown(socket.SHUT_WR)
                 if reply.startswith(b"OK\n"):
-                    self.assertEqual(viewer.run(directory, "lokal"), 0)
+                    self.assertEqual(viewer.run(directory, "local"), 0)
                 else:
                     with self.assertRaises(ConnectionError):
-                        viewer.run(directory, "lokal")
-                self.assertEqual(daemon.recv(100), b"lokal\n")
+                        viewer.run(directory, "local")
+                self.assertEqual(daemon.recv(100), b"local\n")
                 command.assert_not_called()
 
     def test_process_cleanup_on_exception(self):
