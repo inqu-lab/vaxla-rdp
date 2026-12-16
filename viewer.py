@@ -39,6 +39,10 @@ def _command(path):
         raise OSError("The private desktop socket is missing.")
     return [
         "xtigervncviewer", "-SecurityTypes=None", "-Shared=0",
+        # Both viewers run on the host. Keep RGB lossless over the Unix
+        # socket and leave any network compression to the RDP connection.
+        "-AutoSelect=0", "-FullColor=1", "-PreferredEncoding=Tight",
+        "-NoJPEG=1", "-CustomCompressLevel=1", "-CompressLevel=0",
         "-FullScreen=1", "-FullScreenMode=All", "-FullscreenSystemKeys=1",
         "-RemoteResize=1", "-ViewOnly=0", "-ReconnectOnError=0",
         "-AlertOnFatalError=0", "-AcceptClipboard=0", "-SendClipboard=0",

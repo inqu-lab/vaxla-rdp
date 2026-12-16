@@ -71,6 +71,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dual", action="store_true", help="Use two local monitors and one remote monitor")
     parser.add_argument("--lock", action="store_true", help="Exercise idle locking and a simulated suspend")
+    parser.add_argument("--quality", action="store_true", help="Compare rendered pixels on both sides of the viewer")
     args = parser.parse_args()
     dual = args.dual
     if not os.getuid():
@@ -183,6 +184,12 @@ def main():
             return ("VNC" in command(outer_display, "xwininfo", "-root", "-tree")
                     and size in inside("xdpyinfo"))
 
+        def compare_pixels(outer_display):
+            if args.quality:
+                probe = start(["/usr/bin/python3", Path(__file__).with_name("check_pixels.py"),
+                               outer_display, base / "outer"], DISPLAY=display, XAUTHORITY=str(auth))
+                assert probe.wait(timeout=10) == 0
+
         wait_for(lambda: shown(local, local_size))
         wait_for(lambda: "xfwm4" in inside("xwininfo", "-root", "-tree").lower())
         # Neither the outer session's cookie nor a TCP port should give
@@ -199,12 +206,14 @@ def main():
         sample = start(["xmessage", "-center", "-title", "VaxlaProbe", "-default", "okay",
                         "Vaxla 2.0"], DISPLAY=display, XAUTHORITY=str(auth))
         wait_for(lambda: "VaxlaProbe" in inside("xwininfo", "-root", "-tree"))
+        compare_pixels(local)
         for old, new, mode, size in [(local, remote, "remote", "1024x768"),
                                       (remote, local, "local", local_size)]:
             second = attach(mode, new)
             assert first.wait(timeout=10) == 0
             assert "VNC" not in command(old, "xwininfo", "-root", "-tree")
             wait_for(lambda: shown(new, size))
+            compare_pixels(new)
             assert call("status") == f"{display} {mode}"
             assert sample.poll() is None and "VaxlaProbe" in inside("xwininfo", "-root", "-tree")
             print("OK", mode, size, display, "same window", sample.pid, flush=True)

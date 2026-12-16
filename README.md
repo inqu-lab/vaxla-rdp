@@ -1,10 +1,12 @@
 # Växla 2.0 for Ubuntu with Xfce
 
-**Beta 3 for Ubuntu 24.04 LTS, X11 and LightDM.** Choose **Växla 2.0** at the Ubuntu login screen and sign in once. Your Xfce desktop opens directly, without a second xRDP login or a local FreeRDP client. From another computer, use a standard RDP client and the same Linux account.
+**Beta 4 for Ubuntu 24.04 LTS, X11 and LightDM.** Choose **Växla 2.0** at the Ubuntu login screen and sign in once. Your Xfce desktop opens directly, without a second xRDP login or a local FreeRDP client. From another computer, use a standard RDP client and the same Linux account.
 
 Växla creates a persistent desktop. It cannot move applications already running in a regular Xfce session or Växla 1.0.2 into that desktop. **Test with non-sensitive content first.** Verify the complete handoff with LightDM, a real remote login and all your physical monitors before using it for private work.
 
-**New in beta 3** — The local viewer disconnects after five minutes without input and when systemd-logind signals sleep. [Check lingering and test automatic locking](#automatic-local-locking) before leaving work open.
+**New in beta 4** — Both viewers now use full color and lossless encoding to keep text, lines and images sharp. [Check display quality](#display-quality) if you still see blur.
+
+The local viewer disconnects after five minutes without input and when systemd-logind signals sleep. [Check lingering and test automatic locking](#automatic-local-locking) before leaving work open.
 
 ## Prepare the host
 
@@ -18,12 +20,12 @@ Växla creates a persistent desktop. It cannot move applications already running
 Use the directory containing the downloaded package. To build it yourself, see [Build and test](#build-and-test). Ubuntu installs dependencies from its package repositories. Enable Ubuntu Universe for xRDP and TigerVNC.
 
 ```sh
-sudo apt install --no-install-recommends ./vaxla-rdp_2.0.0~beta3_all.deb
+sudo apt install --no-install-recommends ./vaxla-rdp_2.0.0~beta4_all.deb
 ```
 
-**Upgrading from beta 2** keeps your startup script. Skip the deactivate step. Check that lingering is enabled before disconnecting. Choose **Disconnect Växla**, verify that LightDM asks you to sign in and start a fresh local Växla session to load the new viewer. The existing Xfce desktop can stay open.
+**Upgrading from beta 2 or beta 3** keeps your startup script. Skip the deactivate step. Check that lingering is enabled before disconnecting. Choose **Disconnect Växla** inside the desktop and sign in again to start the updated viewer. Simply closing the RDP client can leave the old viewer running. The existing Xfce desktop can stay open.
 
-If you are **upgrading from 1.0.2 or beta 1**, run the following command once after installing beta 3 to remove the previous unmodified Växla startup script. The activation step below creates the new script. Växla leaves custom files and symbolic links untouched. If you have your own `~/startwm.sh`, review and back it up before deciding whether to replace it.
+If you are **upgrading from 1.0.2 or beta 1**, run the following command once after installing beta 4 to remove the previous unmodified Växla startup script. The activation step below creates the new script. Växla leaves custom files and symbolic links untouched. If you have your own `~/startwm.sh`, review and back it up before deciding whether to replace it.
 
 ```sh
 vaxla-rdp deactivate
@@ -58,6 +60,16 @@ Activation creates `~/startwm.sh` and reloads your systemd user configuration. S
 Avoid running regular Xfce alongside Växla on the same account. For multiple monitors, enable extended desktop mode before connecting. On Windows, use `mstsc /multimon`. Check `allow_multimon=true` under `[Globals]` in `/etc/xrdp/xrdp.ini` and run `xrandr --listmonitors` inside Växla to verify the layout.
 
 Resolution and monitor placement depend on both viewers. Mixed display scaling, audio, device redirection and graphics performance remain unverified. Clipboard sharing between the viewer and the virtual desktop is disabled.
+
+## Display quality
+
+Växla uses full-color, lossless Tight encoding over the host's private Unix socket. It disables JPEG and adaptive color reduction for both the physical viewer and the viewer inside xRDP. This can move more data within the host, especially during video playback. The RDP connection uses its own compression and display settings.
+
+If text still looks blurry, check the following.
+
+- Set each physical monitor to its native resolution. Run `xrandr --listmonitors` inside Växla to compare the desktop layout with the active displays.
+- For remote access, connect at the resolution you intend to use. Check the RDP client's color depth and try a full-screen connection without stretching a smaller desktop to fit a larger window.
+- To compare local and remote rendering, keep the same text document open and switch viewers. If only the remote view is blurry, check the RDP client's scaling and encoding settings.
 
 ## Automatic local locking
 
@@ -141,16 +153,19 @@ python3 test.py
 cd dist
 ```
 
-The optional graphics test requires the package's runtime dependencies plus `xvfb`, `xdotool` and `procps`. For `--lock`, also install `python3-gi` and `gir1.2-glib-2.0`. Run these commands as a regular user in a test environment, from the source directory.
+The optional graphics test requires the package's runtime dependencies plus `xvfb`, `xdotool` and `procps`. For `--lock`, also install `python3-gi` and `gir1.2-glib-2.0`. For `--quality`, install `python3-tk` and `python3-pil` with XCB support. Run these commands as a regular user in a test environment, from the source directory.
 
 ```sh
 python3 integration.py
 python3 integration.py --dual
 python3 integration.py --lock
-python3 integration.py --dual --lock
+python3 integration.py --quality
+python3 integration.py --dual --lock --quality
 ```
 
 The test launches real Xfce with a temporary home directory and virtual monitors. It checks that the same window survives two handoffs, verifies resolution, input, disconnection and X11 access controls, and checks that Xtigervnc has no TCP sockets. The dual-monitor test switches from two 960 × 720 displays to one 1024 × 768 display and back.
+
+The quality test draws a 512 × 224 pattern with colored text, fine lines and gradients on the private Xfce desktop. It compares all 114,688 RGB pixels with the corresponding region in each viewer before and after the handoffs. This measures the internal display path up to the viewer, before any RDP network encoding or monitor scaling.
 
 The lock test uses real X11 idle events and a private D-Bus service that simulates logind's sleep signal and delay inhibitor. It checks that local input resets the timer, the viewer closes, the open application survives and the remote viewer ignores the local timer. It does not suspend the test computer.
 

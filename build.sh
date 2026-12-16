@@ -8,7 +8,7 @@ dir="$work/package"
 mkdir -p "$dir/DEBIAN" dist
 cat > "$dir/DEBIAN/control" <<'CONTROL'
 Package: vaxla-rdp
-Version: 2.0.0~beta3
+Version: 2.0.0~beta4
 Architecture: all
 Section: x11
 Priority: optional

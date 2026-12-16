@@ -21,6 +21,8 @@ class ViewerTests(unittest.TestCase):
         self.assertEqual(args[0], "xtigervncviewer")
         self.assertEqual(args[-1], str(path))
         for flag in ("FullScreen=1", "FullScreenMode=All", "RemoteResize=1",
+                     "AutoSelect=0", "FullColor=1", "PreferredEncoding=Tight",
+                     "NoJPEG=1", "CustomCompressLevel=1", "CompressLevel=0",
                      "Shared=0", "ReconnectOnError=0", "MenuKey=None",
                      "AcceptClipboard=0", "SendClipboard=0", "SendPrimary=0", "SetPrimary=0"):
             self.assertIn("-" + flag, args)
