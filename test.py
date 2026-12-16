@@ -16,6 +16,24 @@ app = runpy.run_path(str(Path(__file__).with_name("vaxla-rdp")))
 state = app["settings"].__globals__
 
 
+class TestRemminaProfile(unittest.TestCase):
+    def test_true_color_template(self):
+        config = configparser.ConfigParser(interpolation=None)
+        config.read(Path(__file__).parent / "clients/vaxla-true-color.remmina", encoding="utf-8")
+        profile = config["remmina"]
+        self.assertEqual(profile["protocol"], "RDP")
+        self.assertEqual(profile["server"], "vaxla-host.invalid")
+        self.assertEqual(profile.getint("colordepth"), 24)
+        self.assertEqual(profile["network"], "wan")
+        self.assertEqual(profile.getint("scale"), 0)
+        self.assertEqual(profile["security"], "tls")
+        self.assertFalse(profile.getboolean("cert_ignore"))
+        self.assertTrue(profile.getboolean("disableautoreconnect"))
+        self.assertTrue(profile.getboolean("disablepasswordstoring"))
+        self.assertNotIn("username", profile)
+        self.assertNotIn("password", profile)
+
+
 class TestSession(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

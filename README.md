@@ -4,7 +4,7 @@
 
 Växla creates a persistent desktop. It cannot move applications already running in a regular Xfce session or Växla 1.0.2 into that desktop. **Test with non-sensitive content first.** Verify the complete handoff with LightDM, a real remote login and all your physical monitors before using it for private work.
 
-**New in beta 4** — Both viewers now use full color and lossless encoding to keep text, lines and images sharp. [Check display quality](#display-quality) if you still see blur.
+**New in beta 4** — Both viewers now use full color and lossless encoding inside the host. For color errors or blocks over RDP, try the [Remmina profile or FreeRDP settings](#linux-rdp-clients).
 
 The local viewer disconnects after five minutes without input and when systemd-logind signals sleep. [Check lingering and test automatic locking](#automatic-local-locking) before leaving work open.
 
@@ -64,6 +64,32 @@ Resolution and monitor placement depend on both viewers. Mixed display scaling, 
 ## Display quality
 
 Växla uses full-color, lossless Tight encoding over the host's private Unix socket. It disables JPEG and adaptive color reduction for both the physical viewer and the viewer inside xRDP. This can move more data within the host, especially during video playback. The RDP connection uses its own compression and display settings.
+
+### Linux RDP clients
+
+If colors look wrong or you see blocks only over RDP, try **24-bit color and WAN** on the computer you connect from. Close the current RDP connection and start a new one so the client negotiates the settings again. You can leave your applications open. No server update is required.
+
+**Remmina** — Duplicate your connection and set **Colour depth** to **True colour (24 bpp)** and **Network connection type** to **WAN**, even on a local network. Turn off scaling and automatic reconnection. Keep TLS enabled.
+
+Alternatively, save the [Remmina profile](https://github.com/inqu-lab/vaxla-rdp/blob/vaxla-2.0/clients/vaxla-true-color.remmina) on the client. Replace `vaxla-host.invalid` in the file with the same hostname or IP address you normally use. From the directory containing the file, run the following command.
+
+```sh
+remmina -c "$PWD/vaxla-true-color.remmina"
+```
+
+The profile opens full screen at the client's resolution. It disables clipboard sharing and password storage. If you use an SSH tunnel or gateway, keep those settings in a copy of your existing connection.
+
+**FreeRDP** — Replace `HOST` and `USERNAME` with the host address and your Linux username. Use `xfreerdp` for FreeRDP 2.
+
+```sh
+xfreerdp3 /v:HOST /u:USERNAME /sec:tls /network:wan /bpp:24 /f -auto-reconnect -clipboard
+```
+
+With either client, verify the certificate fingerprint against `vaxla-rdp check` on the host. Leave the domain empty for a local Linux account. Enter the password when prompted in the terminal, client or xRDP login screen.
+
+24-bit color preserves eight bits each for red, green and blue. On [xRDP 0.9.24](https://github.com/neutrinolabs/xrdp/blob/v0.9.24/xrdp/xrdp_encoder.c#L60-L109), WAN avoids the LAN encoding path that can use RemoteFX. The connection may use more bandwidth during motion. If performance suffers, try a smaller desktop resolution without stretching the image.
+
+### Scaling and sharpness
 
 If text still looks blurry, check the following.
 
@@ -166,6 +192,8 @@ python3 integration.py --dual --lock --quality
 The test launches real Xfce with a temporary home directory and virtual monitors. It checks that the same window survives two handoffs, verifies resolution, input, disconnection and X11 access controls, and checks that Xtigervnc has no TCP sockets. The dual-monitor test switches from two 960 × 720 displays to one 1024 × 768 display and back.
 
 The quality test draws a 512 × 224 pattern with colored text, fine lines and gradients on the private Xfce desktop. It compares all 114,688 RGB pixels with the corresponding region in each viewer before and after the handoffs. This measures the internal display path up to the viewer, before any RDP network encoding or monitor scaling.
+
+A separate manual loopback test displayed the same pattern on xorgxrdp 0.9.19 through xRDP 0.9.24 with TLS. At 1024 × 768 without scaling, all 114,688 pixels matched in Remmina 1.4.43, FreeRDP 2.11.5 and FreeRDP 3.5.0 with the [Linux RDP settings](#linux-rdp-clients). Forcing RemoteFX and LAN in Remmina changed 98,432 pixels. FreeRDP 3.5.0 also matched at its defaults. The results describe a static test image on virtual displays. They do not measure performance over a real network.
 
 The lock test uses real X11 idle events and a private D-Bus service that simulates logind's sleep signal and delay inhibitor. It checks that local input resets the timer, the viewer closes, the open application survives and the remote viewer ignores the local timer. It does not suspend the test computer.
 

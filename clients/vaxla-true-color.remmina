@@ -1,0 +1,15 @@
+[remmina]
+name=Växla - True colour
+protocol=RDP
+server=vaxla-host.invalid
+colordepth=24
+network=wan
+quality=9
+resolution_mode=1
+scale=0
+viewmode=4
+security=tls
+cert_ignore=0
+disableautoreconnect=1
+disablepasswordstoring=1
+disableclipboard=1
