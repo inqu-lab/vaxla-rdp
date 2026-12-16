@@ -1,0 +1,11 @@
+[Unit]
+Description=Växla 2.0 – beständigt Xfce-skrivbord
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -B /usr/lib/vaxla-rdp/vaxlad.py
+RuntimeDirectory=vaxla
+RuntimeDirectoryMode=0700
+UMask=0077
+KillMode=control-group
+TimeoutStopSec=15

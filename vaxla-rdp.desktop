@@ -1,6 +1,6 @@
 [Desktop Entry]
-Name=Växla RDP
-Comment=Anslut till ditt Xfce-skrivbord via lokal RDP
+Name=Växla 2.0
+Comment=Öppna ditt delade Xfce-skrivbord
 Exec=/usr/bin/vaxla-rdp-session
 TryExec=/usr/bin/vaxla-rdp-session
 Type=Application

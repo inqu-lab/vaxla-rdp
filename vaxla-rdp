@@ -1,24 +1,30 @@
 #!/usr/bin/python3
-"""Växla RDP – lokal åtkomst till datorns xRDP-session."""
+"""Växla 2.0 – ett Xfce-skrivbord för lokal inloggning och xRDP."""
 import argparse
 import configparser
 import hashlib
 import os
 from pathlib import Path
-import re
-import shutil
+import socket
 import ssl
 import subprocess
 import sys
 
+import viewer
+from vaxlad import runtime, request
+
 CONFIG = Path("/etc/xrdp")
 START = Path.home() / "startwm.sh"
-XFCE = """#!/bin/sh
+LEGACY = """#!/bin/sh
 # Växla RDP – only invoked by xrdp-sesman
 unset SESSION_MANAGER DBUS_SESSION_BUS_ADDRESS WAYLAND_DISPLAY
 export XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP=XFCE DESKTOP_SESSION=xfce
 export XDG_MENU_PREFIX=xfce-
 exec /usr/bin/dbus-run-session -- /usr/bin/xfce4-session
+"""
+REMOTE = """#!/bin/sh
+# Växla 2.0 – xrdp-sesman
+exec /usr/bin/vaxla-rdp fjarr
 """
 
 
@@ -33,9 +39,6 @@ def read_ini(name):
 def settings():
     ses = read_ini("sesman.ini")
     rdp = read_ini("xrdp.ini")
-    if (ses.get("Sessions", "Policy", fallback="Default").lower() != "default"
-            or ses.getboolean("Sessions", "KillDisconnected", fallback=False)):
-        raise ValueError("Använd Policy=Default och KillDisconnected=false i [Sessions] i sesman.ini.")
     if (not ses.getboolean("Globals", "EnableUserWindowManager", fallback=False)
             or ses.get("Globals", "UserWindowManager", fallback="") != "startwm.sh"):
         raise ValueError("Kräver EnableUserWindowManager=true och UserWindowManager=startwm.sh i sesman.ini.")
@@ -43,106 +46,113 @@ def settings():
         raise ValueError("Xorg-profilen saknas. Kontrollera xorgxrdp och xrdp.ini.")
     opts = rdp["Globals"]
     if not opts.getboolean("allow_multimon", fallback=False):
-        print("Varning: Flerskärmsstöd saknas eller är avstängt i xRDP. Kontrollera "
-              "allow_multimon=true under [Globals] i /etc/xrdp/xrdp.ini.", file=sys.stderr)
+        print("Varning: kontrollera allow_multimon=true i xrdp.ini.", file=sys.stderr)
     if (opts.get("security_layer", "negotiate").lower() not in ("tls", "negotiate")
-            or opts.getboolean("require_credentials", fallback=False)
             or opts.get("autorun", "").lower() not in ("", "xorg")):
-        raise ValueError("Kräver TLS och interaktiv Xorg-inloggning i xrdp.ini.")
-    match = re.fullmatch(r"(?:tcp://(?:127\.0\.0\.1|\.)?:)?(\d{1,5})", opts.get("port", "3389"))
-    if not match or not 1 <= int(match[1]) <= 65535:
-        raise ValueError("Använd en enkel TCP-port med lokal åtkomst i xrdp.ini.")
+        raise ValueError("Kräver stöd för TLS och Xorg i xrdp.ini.")
     cert = CONFIG / (opts.get("certificate") or "cert.pem")
     pem = cert.read_text().split("-----END CERTIFICATE-----")[0] + "-----END CERTIFICATE-----"
-    digest = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).digest()
-    return int(match[1]), digest
+    return hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).digest().hex(":")
+
+
+def template():
+    if START.is_symlink() or not START.is_file():
+        return None
+    return START.read_bytes()
 
 
 def activate():
+    if template() == REMOTE.encode():
+        if not os.access(START, os.X_OK):
+            raise ValueError(f"{START} saknar körrättighet.")
+        return
+    if template() == LEGACY.encode():
+        raise ValueError("Startfil från Växla 1. Kör vaxla-rdp avaktivera först. Se uppgraderingsguiden.")
     if START.is_symlink() or START.exists():
-        if not START.is_symlink() and START.is_file() and START.read_text() == XFCE:
-            return
-        raise ValueError(f"{START} finns redan och lämnas orörd. Se guiden.")
+        raise ValueError(f"{START} finns redan och lämnas orörd.")
     with START.open("x") as stream:
-        stream.write(XFCE)
+        stream.write(REMOTE)
         os.fchmod(stream.fileno(), 0o700)
 
 
-def command(port, digest):
-    binary = shutil.which("xfreerdp3") or shutil.which("xfreerdp")
-    if not binary:
-        raise ValueError("FreeRDP saknas.")
-    version = subprocess.run([binary, "/version"], capture_output=True, text=True, timeout=5)
-    major = re.search(r"FreeRDP version ([23])\.", version.stdout + version.stderr)
-    if not major:
-        raise ValueError("Kunde inte identifiera FreeRDP 2 eller 3.")
-    fingerprint = digest.hex(":") if major[1] == "2" else digest.hex()
-    # Empty fields allow xRDP's graphical login prompt. Never pass a password.
-    return [binary, f"/v:127.0.0.1:{port}", "/u:", "/d:", "/p:", "/f", "/multimon",
-            "/bpp:32", "/sec:tls", f"/cert:fingerprint:sha256:{fingerprint}",
-            "-auto-reconnect", "-clipboard"]
+def manager(*args):
+    # The Xfce applications use a separate D-Bus. Always address the
+    # systemd user manager on the logind runtime bus, even from xRDP.
+    root = runtime().parent
+    env = dict(os.environ, XDG_RUNTIME_DIR=str(root),
+               DBUS_SESSION_BUS_ADDRESS=f"unix:path={root}/bus")
+    subprocess.run(["systemctl", "--user", *args], env=env, timeout=15, check=True)
 
 
-def session_report(proc=Path("/proc")):
-    # Inspect only process names for the current UID. Never print a process
-    # command line or its environment, which can contain credentials.
-    pids = []
-    for path in proc.glob("[0-9]*/comm"):
-        try:
-            if path.stat().st_uid == os.getuid() and path.read_text().strip() == "xfce4-session":
-                pids.append(int(path.parent.name))
-        except (OSError, UnicodeError, ValueError):
-            continue
-    display = os.environ.get("DISPLAY", "")
-    xrdp = bool(os.environ.get("XRDP_SESSION"))
-    print(f"DISPLAY={display or 'saknas'}  XRDP_SESSION={'ja' if xrdp else 'saknas'}")
-    print("Xfce-processer (PID):", ", ".join(map(str, sorted(pids))) or "inga hittades")
-    if len(pids) > 1:
-        print("Varning: flera Xfce-sessioner körs för kontot. Kontrollera båda skrivborden.")
-    if display and not xrdp:
-        print("Terminalen saknar xRDP-markör. Om du sitter vid datorn, välj Växla RDP "
-              "i inloggningsmenyn och logga sedan in i xRDP med Xorg.")
-    if display and xrdp:
-        print("Jämför DISPLAY och Xfce-processen med värdena före övertagandet.")
+def control(action):
+    with socket.socket(socket.AF_UNIX) as conn:
+        conn.settimeout(8)
+        conn.connect(str(runtime() / "control"))
+        conn.sendall(action.encode("ascii") + b"\n")
+        return request(conn).decode("ascii").strip()
+
+
+def report():
+    try:
+        display, mode = control("status").split()
+    except (FileNotFoundError, ConnectionRefusedError):
+        print("Växla har inget aktivt skrivbord.")
+    else:
+        print(f"Växlas skrivbord: {display}   Visning: {mode}")
+        if os.environ.get("DISPLAY", "").split(".")[0] != display:
+            print("Den här terminalen körs utanför Växlas skrivbord.")
+
+
+def check_linger():
+    result = subprocess.run(["loginctl", "show-user", str(os.getuid()), "-p", "Linger", "--value"],
+                            text=True, capture_output=True, timeout=5)
+    if result.stdout.strip() != "yes":
+        print('Varning: skrivbordet kan avslutas vid sista frånkopplingen. Se guiden om '
+              'loginctl enable-linger.', file=sys.stderr)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["aktivera", "kontroll", "lokal", "avaktivera"])
+    parser.add_argument("action", choices=["aktivera", "kontroll", "lokal", "fjarr",
+                                           "koppla-fran", "avaktivera"])
     action = parser.parse_args().action
     try:
         if os.getuid() == 0:
             raise ValueError("Kör som din vanliga användare, utan sudo.")
         if action == "avaktivera":
-            if START.is_symlink() or START.read_text() != XFCE:
-                raise ValueError("Filen är inte skapad av Växla eller har ändrats. Lämnas orörd.")
+            if template() not in (REMOTE.encode(), LEGACY.encode()):
+                raise ValueError(f"{START} saknas eller har ändrats. Lämnas orörd.")
             START.unlink()
             return 0
-        if action == "kontroll":
-            session_report()
-        port, digest = settings()
-        if action == "aktivera":
-            activate()
-        if not START.is_file() or not os.access(START, os.X_OK):
-            raise ValueError("Kör vaxla-rdp aktivera först.")
-        if action != "lokal":
-            print(f"Xorg, port {port}. Startfil: {START}")
-            print(f"Certifikat SHA-256: {digest.hex(':')}")
-            if action == "aktivera":
-                print("Välj Växla RDP vid nästa lokala inloggning. Du ska sedan få "
-                      "en andra inloggningsruta från xRDP. Välj Xorg där.")
-            print("Kontrollera den fysiska skärmen vid övertagande före privat användning.")
+        if action == "koppla-fran":
+            if not os.environ.get("VAXLA_SESSION"):
+                raise ValueError("Kör kommandot inne på Växlas skrivbord.")
+            if control(action) != "OK":
+                raise ValueError("Kunde inte koppla från visaren.")
             return 0
-        args = command(port, digest)
-        # Exiting FreeRDP ends only the local display manager session.
-        # No supervisor, retry loop or automatic reconnect.
-        with open(os.devnull) as null:
-            os.dup2(null.fileno(), 0)
-        os.execv(args[0], args)
-    except (OSError, ValueError, KeyError, configparser.Error, subprocess.SubprocessError) as exc:
-        print(f"Växla RDP: {exc}", file=sys.stderr)
-        if action == "lokal":
-            subprocess.run(["xmessage", "-center", "-timeout", "25", f"Vaxla RDP: {exc}"])
+        if action in ("aktivera", "kontroll"):
+            if action == "kontroll":
+                report()
+            digest = settings()
+            print(f"xRDP-certifikat SHA-256: {digest}")
+            check_linger()
+            if action == "aktivera":
+                manager("daemon-reload")
+                activate()
+                print("Välj Växla 2.0 vid nästa lokala inloggning. Välj Xorg på distans.")
+        if template() != REMOTE.encode() or not os.access(START, os.X_OK):
+            raise ValueError("Kör vaxla-rdp aktivera först.")
+        if action in ("lokal", "fjarr"):
+            if not os.environ.get("DISPLAY") or os.environ.get("VAXLA_SESSION"):
+                raise ValueError("Visaren kräver en separat X11-inloggning.")
+            manager("start", "vaxlad.service")
+            return viewer.run(runtime(), action)
+        return 0
+    except (OSError, ValueError, RuntimeError, KeyError, configparser.Error, subprocess.SubprocessError) as exc:
+        print(f"Växla: {exc}", file=sys.stderr)
+        if action in ("lokal", "fjarr") and os.environ.get("DISPLAY"):
+            subprocess.run(["xmessage", "-center", "-timeout", "20",
+                            f"Växla: {exc}\nSe journalctl --user -u vaxlad.service"])
         return 1
 
 

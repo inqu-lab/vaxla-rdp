@@ -3,6 +3,9 @@ import io
 import os
 from pathlib import Path
 import runpy
+import socket
+import threading
+import vaxlad
 import shlex
 import subprocess
 import tempfile
@@ -44,7 +47,8 @@ class TestSession(unittest.TestCase):
                          "Requires Debian or Ubuntu Xsession")
     def test_xsession_accepts_packaged_command(self):
         repo = Path(__file__).resolve().parent
-        for name in ("build.sh", "README.md", "vaxla-rdp", "vaxla-rdp-session", "vaxla-rdp.desktop"):
+        for name in ("build.sh", "README.md", "vaxla-rdp", "vaxla-rdp-session", "vaxla-rdp.desktop",
+                     "vaxlad.py", "vaxlad.service", "viewer.py", "desktop.py", "vaxla-disconnect.desktop"):
             (self.root / name).symlink_to(repo / name)
         subprocess.run(["sh", "build.sh"], cwd=self.root, check=True, stdout=subprocess.PIPE)
         package, = (self.root / "dist").glob("*.deb")
@@ -61,23 +65,22 @@ class TestSession(unittest.TestCase):
         """
         subprocess.run(["sh", "-c", script, "Xsession", *args], check=True)
 
-    def test_separate_desktops(self):
-        for pid, name in [(101, "xfce4-session"), (102, "other"), (103, "xfce4-session")]:
-            directory = self.root / str(pid)
-            directory.mkdir()
-            (directory / "comm").write_text(name + "\n")
-        with patch.dict(os.environ, {"DISPLAY": ":0"}, clear=True), patch("sys.stdout", new_callable=io.StringIO) as out:
-            app["session_report"](self.root)
-        self.assertIn("101, 103", out.getvalue())
-        self.assertIn("flera Xfce-sessioner", out.getvalue())
-        self.assertIn("Växla RDP", out.getvalue())
+        subprocess.run([self.root / "usr/bin/vaxla-rdp", "--help"], check=True, stdout=subprocess.PIPE)
+        self.assertTrue((self.root / "usr/lib/systemd/user/vaxlad.service").is_file())
 
-    def test_xrdp_marker(self):
-        for marker in ["1", "3245"]:
-            with patch.dict(os.environ, {"DISPLAY": ":10.0", "XRDP_SESSION": marker}), patch("sys.stdout", new_callable=io.StringIO) as out:
-                app["session_report"](self.root)
-            self.assertIn("DISPLAY=:10.0  XRDP_SESSION=ja", out.getvalue())
-            self.assertNotIn("saknar xRDP-markör", out.getvalue())
+    def test_migration(self):
+        self.start.write_text(app["LEGACY"])
+        with self.assertRaisesRegex(ValueError, "avaktivera"):
+            app["activate"]()
+        with patch("sys.argv", ["vaxla-rdp", "avaktivera"]), patch("os.getuid", return_value=1000):
+            self.assertEqual(app["main"](), 0)
+        app["activate"]()
+        self.assertIn("exec /usr/bin/vaxla-rdp fjarr", self.start.read_text())
+
+    def test_symlink(self):
+        self.start.symlink_to(self.rdp)
+        with self.assertRaises(ValueError):
+            app["activate"]()
 
     def test_existing_start(self):
         self.start.write_text("custom")
@@ -91,27 +94,25 @@ class TestSession(unittest.TestCase):
         self.assertTrue(os.access(self.start, os.X_OK))
         subprocess.run(["sh", "-n", self.start], check=True)
 
-    def test_policy(self):
-        for option in ("Policy=Separate", "Policy=UBI", "KillDisconnected=yes"):
-            with self.ses.open("a") as out:
-                print(option, file=out)
-            with self.assertRaises(ValueError):
-                app["settings"]()
+    def test_config(self):
+        self.assertEqual(len(app["settings"]().split(":")), 32)
+        with self.ses.open("a") as out:
+            print("KillDisconnected=yes", file=out)
+        app["settings"]()  # The Xorg viewer can end without closing Xfce.
+        self.ses.write_text("[Globals]\nEnableUserWindowManager=false")
+        with self.assertRaises(ValueError):
+            app["settings"]()
 
-    def test_rdp(self):
-        port, digest = app["settings"]()
-        self.assertEqual(port, 3389)
-        for v in ("2", "3"):
-            output = subprocess.CompletedProcess([], 0, f"This is FreeRDP version {v}.12.0", "")
-            with patch("shutil.which", return_value="/usr/bin/xfreerdp"), patch("subprocess.run", return_value=output):
-                args = app["command"](port, digest)
-            self.assertIn("/v:127.0.0.1:3389", args)
-            self.assertIn("/multimon", args)
-            self.assertIn("/f", args)
-            self.assertNotIn("/span", args)
-            self.assertIn("-auto-reconnect", args)
-            self.assertIn("/sec:tls", args)
-            self.assertIn("/cert:fingerprint:sha256:" + (digest.hex(":") if v == "2" else digest.hex()), args)
+    def test_local_does_not_read_xrdp_settings_or_password(self):
+        app["activate"]()
+        self.rdp.unlink()
+        env = {"DISPLAY": ":0"}
+        with patch.dict(os.environ, env, clear=True), patch("os.getuid", return_value=1000), \
+                patch("sys.argv", ["vaxla-rdp", "lokal"]), patch("subprocess.run") as run, \
+                patch("viewer.run", return_value=0) as attach:
+            self.assertEqual(app["main"](), 0)
+            self.assertEqual(run.call_args.args[0], ["systemctl", "--user", "start", "vaxlad.service"])
+            attach.assert_called_once_with(Path("/run/user/1000/vaxla"), "lokal")
 
     def test_multimon_disabled(self):
         default = self.rdp.read_text()
@@ -119,10 +120,69 @@ class TestSession(unittest.TestCase):
             with self.subTest(value=value):
                 self.rdp.write_text(default.replace("allow_multimon=true", value))
                 with patch("sys.stderr", new_callable=io.StringIO) as error:
-                    port, _ = app["settings"]()
-                self.assertEqual(port, 3389)
+                    app["settings"]()
                 self.assertEqual("allow_multimon=true" in error.getvalue(), value != "allow_multimon=true")
 
 
+class TestSeat(unittest.TestCase):
+    def setUp(self):
+        self.seat = vaxlad.Seat(self)
+        self.addCleanup(self.seat.close)
+        self.display = ":2025"
+
+    def alive(self):
+        return True
+
+    def send(self, command):
+        server, client = socket.socketpair()
+        self.addCleanup(client.close)
+        client.settimeout(2)
+        client.sendall(command.encode() + b"\n")
+        self.seat.accept(server)
+        return client
+
+    def test_transfer_requires_old_viewer_to_exit(self):
+        old = self.send("lokal")
+        self.assertEqual(vaxlad.request(old), b"OK\n")
+        self.assertEqual(vaxlad.request(self.send("status")), b":2025 lokal\n")
+        result = []
+        def viewer():
+            with old:
+                result.append(old.recv(1))
+        closer = threading.Thread(target=viewer)
+        closer.start()
+        new = self.send("fjarr")
+        closer.join(2)
+        self.assertEqual(result, [b""])
+        self.assertEqual(vaxlad.request(new), b"OK\n")
+        self.assertEqual(vaxlad.request(self.send("status")), b":2025 fjarr\n")
+        new.close()
+        self.assertEqual(vaxlad.request(self.send("koppla-fran")), b"OK\n")
+        self.assertEqual(vaxlad.request(self.send("status")), b":2025 ledig\n")
+
+    def test_hung_viewer_blocks_takeover(self):
+        old = self.send("lokal")
+        self.assertEqual(vaxlad.request(old), b"OK\n")
+        release = self.seat.release
+        with patch.object(self.seat, "release", side_effect=lambda: release(0.01)):
+            self.assertEqual(vaxlad.request(self.send("fjarr")), b"BUSY\n")
+        self.assertEqual(self.seat.mode, "lokal")
+        old.close()
+        self.assertEqual(vaxlad.request(self.send("fjarr")), b"OK\n")
+
+    def test_unknown_command_and_other_user(self):
+        self.send("other")
+        with patch("vaxlad.os.getuid", return_value=os.getuid() + 1):
+            self.send("lokal")
+        self.assertIsNone(self.seat.owner)
+
+    def test_private_runtime_dir_required(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            directory.chmod(0o755)
+            with self.assertRaises(ValueError):
+                vaxlad.serve(directory)
+
+
 if __name__ == "__main__":
-    unittest.main()
+    unittest.main(module=None, argv=["unittest", "discover", "-s", str(Path(__file__).parent)])
